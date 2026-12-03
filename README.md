@@ -1,5 +1,7 @@
 # voxcpm-soulx-song
 
+[![CI](https://github.com/eureka-build/voxcpm-soulx-song/actions/workflows/ci.yml/badge.svg)](https://github.com/eureka-build/voxcpm-soulx-song/actions/workflows/ci.yml)
+
 English · [中文版](README_ZH.md)
 
 **An experimental local AI song production skill & macOS studio pipeline** — combining **VoxCPM2** (timbre design), **SoulX-Singer** (MIDI score-controlled singing synthesis), **Gemini** (as the orchestrating AI Agent), and **100% native macOS GarageBand / Logic libraries** (`EXS` / `CAF` / `Alchemy` / Apple Loops + Apple AudioUnits).
@@ -39,7 +41,7 @@ Because this is an experimental attempt rather than a commercial black-box produ
 - **Audible AI tells remain in subtle passages**: Micro-phrasing, expressive vocal runs, breathy transitions, and nuanced emotional inflections still lag behind skilled human singers and top commercial end-to-end cloud models. Human listening (`mc-ai-tell-audit`) and selective segment re-rendering remain essential.
 - **Slow & Agent-heavy workflow**: A full song requires **~30–60 minutes** of multi-stage Gemini reasoning, code generation, GPU/MPS synthesis, and human listening feedback—much slower than one-shot prompt generators.
 - **SoulX-Singer acoustic fragility**: Overly dense consecutive 16th-note Mandarin phrases (`> 26` characters per 4-bar ballad segment) or switching to theatrical/breathy climax prompts (`min note_pitch < 40` or weak `80–200 Hz` energy) can trigger thin timbre or gender collapse on high notes (`MIDI 62–65`), requiring strict prompt and rhythm guardrails.
-- **Strict macOS + GarageBand lock-in**: `gb_render.swift` and `gb_caf_sampler.py` depend on macOS `AVFoundation`/`AudioToolbox` and locally installed GarageBand/Logic sound libraries. Linux and Windows hosts cannot run the native GarageBand renderer.
+- **macOS-first GarageBand quality, Linux FluidSynth fallback**: `gb_render.swift` and `gb_caf_sampler.py` deliver studio-grade instruments exclusively on macOS with GarageBand/Logic libraries installed. Non-macOS / CUDA Linux hosts automatically fall back via [`band_renderer.py`](skills/voxcpm-soulx-song/scripts/band_renderer.py) (`--backend fluidsynth`) and pure-DSP FX in `dsp_utils.py`, trading GarageBand realism for cross-platform compatibility.
 - **Per-song script authoring**: Currently Gemini authors or adapts per-song score and arrangement Python scripts from `ARR-SPEC`; there is no standalone GUI or universal zero-code arranger yet.
 
 ---
@@ -134,11 +136,19 @@ bash scripts/install_companion_skills.sh
 ### 3. Register as an Agent Skill
 Copy or symlink `skills/*` into your agent's skill directory (e.g., `~/.agents/skills/` or `~/.claude/skills/`).
 
-### 4. Verify Build & Probe Local GarageBand Instruments
+### 4. Verify Build, Minimal 8-Bar Demo & Unit Tests
 ```bash
 make verify      # bash -n + py_compile + CLI help check
-make probe-exs   # builds gb_render & probes /Library/Application Support/{Logic,GarageBand}/*.exs
+make test        # cross-platform unit & synthetic-audio smoke tests (tests/test_pipeline_smoke.py)
+make probe-exs   # (macOS) builds gb_render & probes /Library/Application Support/{Logic,GarageBand}/*.exs
+
+# Render the 8-bar demo arrangement locally (auto-selects GarageBand on macOS, FluidSynth on Linux)
+python3 skills/voxcpm-soulx-song/scripts/band_renderer.py \
+  --backend auto \
+  --arrangement examples/minimal_8bar/outputs/02_arrangement.json \
+  --out-dir /tmp/minimal_8bar_stems
 ```
+See [`examples/minimal_8bar/`](examples/minimal_8bar/README.md) for a zero-audio, copyright-free 8-bar test project.
 
 ### 5. Standalone CLI Examples
 ```bash
@@ -162,9 +172,12 @@ python3 skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
 ```text
 voxcpm-soulx-song/
 ├── LICENSE                                  # MIT License (original code & docs in this repo)
-├── Makefile                                 # build / verify / probe-exs / clean targets
+├── Makefile                                 # build / verify / test / probe-exs / clean targets
 ├── README.md                                # English documentation
 ├── README_ZH.md                             # 中文说明文档
+├── .github/workflows/ci.yml                 # Linux CI (syntax, tone check, unit tests & FluidSynth render)
+├── examples/minimal_8bar/                   # Pure-config 8-bar Mandopop test fixture (zero audio)
+├── tests/test_pipeline_smoke.py             # Cross-platform unit & synthetic-audio smoke tests
 ├── scripts/
 │   ├── build_gb_render.sh                   # Compile Swift EXS & Apple AU offline renderer
 │   ├── setup_env.sh                         # Bootstrap workspace, repos, and Python 3.11/3.10 venvs
@@ -184,6 +197,7 @@ voxcpm-soulx-song/
         │   ├── styles-and-arrangements.md
         │   └── troubleshooting-and-qa.md
         └── scripts/
+            ├── band_renderer.py             # Cross-platform Stage 3 backend dispatcher (garageband | fluidsynth)
             ├── check_mandarin_tones.py      # Mandarin dao-zi tone-vs-melody conflict detector
             ├── dsp_utils.py                 # 48 kHz EQ, split-band de-esser, vocal ducking, Apple AU FX
             ├── export_lrc.py                # Synced .lrc lyrics exporter

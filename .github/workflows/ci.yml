@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Linux audio dependencies (libsndfile + FluidSynth + FluidR3 GM)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsndfile1 fluidsynth fluid-soundfont-gm
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy scipy soundfile pyworld librosa
+
+      - name: Shell syntax check (bash -n)
+        run: |
+          for f in scripts/*.sh skills/voxcpm-soulx-song/scripts/*.sh; do
+            bash -n "$f"
+          done
+
+      - name: Python bytecode compilation check (py_compile)
+        run: |
+          python -B -m py_compile skills/voxcpm-soulx-song/scripts/*.py tests/*.py
+
+      - name: Mandarin tone check on minimal 8-bar example
+        run: |
+          python -B skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py \
+            --target-meta examples/minimal_8bar/outputs/02_lead_target_metadata.json
+
+      - name: Run unit and synthetic-audio smoke tests
+        run: |
+          python -B -m unittest discover -s tests -v
+
+      - name: Live Linux FluidSynth render smoke test on minimal 8-bar arrangement
+        run: |
+          python -B skills/voxcpm-soulx-song/scripts/band_renderer.py \
+            --backend fluidsynth \
+            --arrangement examples/minimal_8bar/outputs/02_arrangement.json \
+            --out-dir /tmp/ci_minimal_stems
+          python -B -c '
+          from pathlib import Path
+          import numpy as np, soundfile as sf
+          for name in ("stem_piano.wav", "stem_bass.wav", "stem_strings.wav", "stem_drums.wav"):
+              p = Path("/tmp/ci_minimal_stems") / name
+              assert p.exists(), f"Missing stem: {p}"
+              y, sr = sf.read(p)
+              assert sr == 48000 and y.ndim == 2 and y.shape[1] == 2, f"Bad format for {name}: sr={sr}, shape={y.shape}"
+              rms = float(np.sqrt(np.mean(y ** 2)))
+              assert rms > 1e-4, f"Silent stem {name}: rms={rms}"
+              print(f"OK {name}: sr={sr}, shape={y.shape}, rms={rms:.4f}")
+          '

@@ -151,8 +151,11 @@ Creates `$SONG_DIR/{scripts,outputs/stems,garageband_pack}`, writes `outputs/00_
   5. Optional expressive per-note arrays aligned with `duration` (`"falsetto"`, `"tension"`, `"loudness_db"` — see [human-vocal-expression.md](./references/human-vocal-expression.md)).
   6. **Mandarin Tone Gate (`lw-tone-check`)**: run [check_mandarin_tones.py](./scripts/check_mandarin_tones.py) on `02_lead_target_metadata.json` before Stage 4 synthesis to catch high-risk `倒字` syllables early.
 
-### Stage 3: 100% Native GarageBand Studio Band Rendering (`03_render_*_band.py`)
+### Stage 3: Cross-Platform Band Rendering (`band_renderer.py` — `garageband` / `fluidsynth`)
 Render 48 kHz stereo stems into `outputs/stems/`:
+- **Unified Stage 3 Dispatcher ([band_renderer.py](./scripts/band_renderer.py))**: Supports `--backend auto|garageband|fluidsynth`.
+  - On **macOS (`auto` -> `garageband`)**: uses 100% native GarageBand instruments (`gb_render` + `gb_caf_sampler.py`), falling back to `fluidsynth` only if an `.exs`/`.caf` asset is missing.
+  - On **Linux / CUDA servers (`auto` -> `fluidsynth`)**: automatically degrades to `fluidsynth` + GM SoundFont (`FluidR3_GM.sf2`) so the entire song pipeline runs cross-platform without macOS hardware.
 - **Native GarageBand EXS via `$ROOT/bin/gb_render`** (`35/66` verified audible — see [garageband-exs-inventory.md](./references/garageband-exs-inventory.md)): `Vintage Strat.exs`, `Vintage Strat KB.exs`, `Fingerstyle Electric Bass.exs`, `Upright Jazz Bass.exs`, `String Ensemble.exs`, `Flute Solo Legato/Staccato/+.exs`, `Clarinet Solo Legato/Staccato/+.exs`, `Alto Sax.exs` (supports `pitchBendEvents` & `CC11`/`CC64`), and all 19 Orchestral Brass `.exs`.
 - **Native GarageBand CAF / Alchemy Studio Instruments via [gb_caf_sampler.py](./scripts/gb_caf_sampler.py)** (0% FluidR3 GM dependency):
   - `render_gb_steinway`: **Steinway D-274 Grand Piano** (`Steinway Piano_consolidated.caf`) with sustain-pedal group switching (`CC64`).

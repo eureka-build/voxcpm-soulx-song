@@ -1,5 +1,7 @@
 # voxcpm-soulx-song
 
+[![CI](https://github.com/eureka-build/voxcpm-soulx-song/actions/workflows/ci.yml/badge.svg)](https://github.com/eureka-build/voxcpm-soulx-song/actions/workflows/ci.yml)
+
 [English](README.md) · 中文版
 
 **一次基于 `VoxCPM2 + SoulX-Singer + Gemini + macOS 原生库乐队` 的端到端 AI 歌曲创作与演唱实验技能包。**
@@ -39,7 +41,7 @@ Suno、Udio 等云端端到端模型几秒钟就能输出一首听起来完整�
 - **细节处仍有可闻 AI 味**：复杂转音、极细微的气声叹息、真实歌手的情感微动态与连音咬字细节，与真人专业歌手及顶级商业闭源模型仍有差距，仍需人工试听配合 `mc-ai-tell-audit` 做局部重渲染修复。
 - **制作周期慢、重度依赖强推理 Agent 与人工听审**：一首歌通常需要 **30–60 分钟** 的多轮协同与复听微调，远不如 Suno 等一键式工具省事快捷。
 - **SoulX-Singer 声学稳定性边界明显**：抒情段落若连续密集塞入过多十六分音符（4 小节超过 26 个汉字），或副歌切换带喘息/戏剧化压低声线的第二参考音频，高音区（`MIDI 62–65`）容易出现音色变薄甚至男女声线坍缩，必须在规则与脚本中严加约束。
-- **强绑定 macOS 与本地库乐队音源**：`gb_render.swift` 与 `gb_caf_sampler.py` 依赖 macOS `AVFoundation` / `AudioToolbox` 及本机已安装的 GarageBand / Logic 采样库，Linux 与 Windows 无法直接运行原生库乐队渲染器。
+- **高质量伴奏仍偏重 macOS 库乐队**：`gb_render.swift` 与 `gb_caf_sampler.py` 依赖 macOS 原生 `AVFoundation` / `AudioToolbox` 及本机 GarageBand 采样库；非 macOS / Linux GPU 服务器现在可通过 [`band_renderer.py`](skills/voxcpm-soulx-song/scripts/band_renderer.py)（`--backend fluidsynth`）与 `dsp_utils.py` 纯 DSP 回退跑通全流程，但伴奏音色质感会低于 macOS 原生库乐队。
 - **仍需按单曲生成脚本**：目前需要由 Gemini 根据每首歌的 `ARR-SPEC` 编写或调整对应的 `02_build_*_score.py` 与 `03_render_*_band.py`，尚未封装成零代码 GUI 或通用一键编曲器。
 
 ---
@@ -131,11 +133,19 @@ bash scripts/install_companion_skills.sh
 ### 3. 注册为 Agent Skill
 将 `skills/*` 复制或软链接到你的 Agent 技能目录（如 `~/.agents/skills/` 或 `~/.claude/skills/`）。
 
-### 4. 校验脚本与探测本机库乐队 EXS 音源
+### 4. 校验脚本、运行 8 小节极简示例与单元测试
 ```bash
 make verify      # bash -n + py_compile + CLI --help 检查
-make probe-exs   # 编译 gb_render 并探测本机 Logic / GarageBand .exs 可用性
+make test        # 跨平台单元测试与合成波形冒烟测试 (tests/test_pipeline_smoke.py)
+make probe-exs   # (macOS) 编译 gb_render 并探测本机 Logic / GarageBand .exs 可用性
+
+# 用 8 小节极简示例渲染伴奏分轨（macOS 默认走 GarageBand，Linux 自动走 FluidSynth）
+python3 skills/voxcpm-soulx-song/scripts/band_renderer.py \
+  --backend auto \
+  --arrangement examples/minimal_8bar/outputs/02_arrangement.json \
+  --out-dir /tmp/minimal_8bar_stems
 ```
+无版权音频依赖的 8 小节测试工程详见 [`examples/minimal_8bar/`](examples/minimal_8bar/README.md)。
 
 ### 5. 独立命令行工具示例
 ```bash
@@ -159,9 +169,12 @@ python3 skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
 ```text
 voxcpm-soulx-song/
 ├── LICENSE                                  # MIT 开源协议（本仓库原创代码与文档）
-├── Makefile                                 # build / verify / probe-exs / clean
+├── Makefile                                 # build / verify / test / probe-exs / clean
 ├── README.md                                # 英文主文档
 ├── README_ZH.md                             # 中文说明文档
+├── .github/workflows/ci.yml                 # Linux CI（语法检查、倒字检查、单元测试与 FluidSynth 渲染）
+├── examples/minimal_8bar/                   # 纯配置 8 小节测试示例（不含音频文件）
+├── tests/test_pipeline_smoke.py             # 跨平台单元测试与合成波形冒烟测试
 ├── scripts/
 │   ├── build_gb_render.sh                   # 编译 macOS Swift EXS 与 Apple AU 离线渲染器
 │   ├── setup_env.sh                         # 一键初始化工作区、上游模型源码与 Python 环境
@@ -181,6 +194,7 @@ voxcpm-soulx-song/
         │   ├── styles-and-arrangements.md
         │   └── troubleshooting-and-qa.md
         └── scripts/
+            ├── band_renderer.py             # 跨平台 Stage 3 伴奏后端调度器（garageband | fluidsynth）
             ├── check_mandarin_tones.py      # 中文「倒字」检测器
             ├── dsp_utils.py                 # 48 kHz EQ、分频段去齿音、人声闪避、Apple AU FX
             ├── export_lrc.py                # 母带时间轴同步 .lrc 歌词导出

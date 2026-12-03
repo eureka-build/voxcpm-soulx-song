@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -148,8 +149,40 @@ def load_stem(path: Path, n_samples: int, target_sr: int = SR) -> np.ndarray:
     return out
 
 
+def _fallback_fx_chain(stereo: np.ndarray, fx_cfg: dict, tail_sec: float = 0.0, fs: int = SR) -> np.ndarray:
+    """Pure-NumPy/SciPy fallback when Apple AU `gb_render` is unavailable (Linux/Windows)."""
+    tail_n = max(0, int(round(float(tail_sec) * fs)))
+    work = np.zeros((len(stereo) + tail_n, 2), dtype=np.float64)
+    work[: len(stereo)] = stereo.astype(np.float64)
+
+    if fx_cfg.get("reverb2"):
+        r_cfg = fx_cfg["reverb2"]
+        wet_mix = float(r_cfg.get("dryWetMix", 20.0)) / 100.0
+        wet = np.zeros_like(work)
+        for ch_idx, delays_ms in enumerate(([19.0, 31.0, 47.0, 71.0], [23.0, 37.0, 53.0, 79.0])):
+            for d_ms in delays_ms:
+                d_samp = max(1, int(round(d_ms * 0.001 * fs)))
+                if d_samp < len(work):
+                    wet[d_samp:, ch_idx] += work[:-d_samp, ch_idx] * 0.25
+        wet = apply_sos(wet.astype(np.float32), butter(2, 5500.0, btype="lowpass", fs=fs, output="sos")).astype(np.float64)
+        work = (1.0 - 0.35 * wet_mix) * work + (0.65 * wet_mix) * wet
+
+    if fx_cfg.get("multiband") or fx_cfg.get("limiter"):
+        work = rms_compress_fast(work.astype(np.float32), threshold_db=-16.0, ratio=2.5, fs=fs).astype(np.float64)
+        pk = float(np.max(np.abs(work)))
+        if pk > 0.891:
+            work = np.tanh(work / 0.891 * 0.90) * 0.891 / np.tanh(0.90)
+
+    return work.astype(np.float32)
+
+
 def apply_apple_au_fx(audio: np.ndarray, fx_cfg: dict, tail_sec: float = 0.0, tmp_dir: Path | None = None, gb_bin: Path = DEFAULT_GB_RENDER) -> np.ndarray:
-    """Process stereo or mono 48 kHz audio through `<workspace>/bin/gb_render --fx`."""
+    """Process stereo or mono 48 kHz audio through `<workspace>/bin/gb_render --fx`, with pure-DSP fallback off macOS."""
+    stereo = np.stack([audio, audio], axis=1) if audio.ndim == 1 else audio
+    if sys.platform != "darwin" or not Path(gb_bin).exists():
+        print(f"[dsp_utils] Apple AU gb_render unavailable (platform={sys.platform}, bin_exists={Path(gb_bin).exists()}); using pure-DSP fallback.")
+        return _fallback_fx_chain(stereo, fx_cfg, tail_sec=tail_sec, fs=SR)
+
     if tmp_dir is None:
         tmp_dir = Path(os.environ.get("TMPDIR") or (default_workspace_root() / "cache" / "tmp"))
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -158,7 +191,6 @@ def apply_apple_au_fx(audio: np.ndarray, fx_cfg: dict, tail_sec: float = 0.0, tm
     out_wav = tmp_dir / f"au_out_{tag}.wav"
     spec_json = tmp_dir / f"au_spec_{tag}.json"
 
-    stereo = np.stack([audio, audio], axis=1) if audio.ndim == 1 else audio
     sf.write(in_wav, stereo.astype(np.float32), SR)
     spec_json.write_text(
         json.dumps({"inWav": str(in_wav), "outWav": str(out_wav), "tailSec": float(tail_sec), "fx": fx_cfg}, indent=2),
