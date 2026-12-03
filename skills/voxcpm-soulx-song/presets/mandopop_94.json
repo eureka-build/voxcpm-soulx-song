@@ -1,0 +1,78 @@
+{
+  "name": "mandopop_94",
+  "title": "Mandopop Ballad / Mid-Tempo",
+  "bpm": 94,
+  "key": "F Major",
+  "fade_in_sec": 0.35,
+  "fade_out_sec": 3.2,
+  "targets": {
+    "band_lufs": -15.8,
+    "lead_lufs": -13.4,
+    "harmony_lufs": -19.0,
+    "master_lufs": -13.0,
+    "peak_ceil": 0.891
+  },
+  "stem_gains": {
+    "piano": 1.15,
+    "epiano": 0.85,
+    "synth_pad": 0.72,
+    "acoustic_pop": 0.65,
+    "strat": 0.42,
+    "bass": 0.22,
+    "strings": 0.95,
+    "drums": 1.75,
+    "perc_loops": 0.95
+  },
+  "de_esser": {
+    "band_hz": [6000, 8800],
+    "threshold_db": -24.0,
+    "max_reduction_db": 4.2
+  },
+  "ducking": {
+    "band_hz": [1000, 4000],
+    "threshold_db": -32.0,
+    "max_duck_db": 2.0
+  },
+  "lead_au_reverb": {
+    "reverb2": {
+      "dryWetMix": 22.0,
+      "decayTimeAt0Hz": 1.7,
+      "decayTimeAtNyquist": 0.95,
+      "minDelayTime": 0.012,
+      "maxDelayTime": 0.085
+    }
+  },
+  "harmony_au_reverb": {
+    "reverb2": {
+      "dryWetMix": 28.0,
+      "decayTimeAt0Hz": 2.0,
+      "decayTimeAtNyquist": 1.05,
+      "minDelayTime": 0.016,
+      "maxDelayTime": 0.095
+    }
+  },
+  "master_au_fx": {
+    "multiband": {
+      "pregain": 0.5,
+      "postgain": 0.0,
+      "crossover1": 140.0,
+      "crossover2": 1200.0,
+      "crossover3": 6000.0,
+      "threshold1": -20.0,
+      "threshold2": -18.0,
+      "threshold3": -18.0,
+      "threshold4": -20.0,
+      "headroom1": 6.0,
+      "headroom2": 6.0,
+      "headroom3": 6.0,
+      "headroom4": 6.0,
+      "attackTime": 0.015,
+      "releaseTime": 0.14
+    },
+    "limiter": {
+      "attackTime": 0.005,
+      "decayTime": 0.05,
+      "preGain": 0.0
+    }
+  }
+}

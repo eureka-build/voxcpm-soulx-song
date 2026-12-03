@@ -1,0 +1,71 @@
+{
+  "name": "country_108",
+  "title": "Highway Country / Folk-Pop",
+  "bpm": 108,
+  "key": "F Major",
+  "fade_in_sec": 0.35,
+  "fade_out_sec": 2.8,
+  "targets": {
+    "band_lufs": -15.8,
+    "lead_lufs": -13.6,
+    "harmony_lufs": -19.0,
+    "master_lufs": -13.0,
+    "peak_ceil": 0.891
+  },
+  "stem_gains": {
+    "ac_l": 1.15,
+    "ac_r": 1.15,
+    "strat": 0.45,
+    "bass": 0.22,
+    "piano": 0.70,
+    "strings": 0.85,
+    "color": 0.75,
+    "drums": 1.85,
+    "perc_loops": 1.35
+  },
+  "de_esser": {
+    "band_hz": [6000, 8800],
+    "threshold_db": -23.5,
+    "max_reduction_db": 4.0
+  },
+  "ducking": {
+    "band_hz": [1000, 4000],
+    "threshold_db": -32.0,
+    "max_duck_db": 2.0
+  },
+  "lead_au_reverb": {
+    "reverb2": {
+      "dryWetMix": 16.0,
+      "decayTimeAt0Hz": 1.25,
+      "decayTimeAtNyquist": 0.75
+    }
+  },
+  "harmony_au_reverb": {
+    "reverb2": {
+      "dryWetMix": 22.0,
+      "decayTimeAt0Hz": 1.5,
+      "decayTimeAtNyquist": 0.85
+    }
+  },
+  "master_au_fx": {
+    "multiband": {
+      "pregain": 0.5,
+      "postgain": 0.0,
+      "threshold1": -20.0,
+      "threshold2": -18.0,
+      "threshold3": -18.0,
+      "threshold4": -20.0,
+      "headroom1": 6.0,
+      "headroom2": 6.0,
+      "headroom3": 6.0,
+      "headroom4": 6.0,
+      "attackTime": 0.012,
+      "releaseTime": 0.12
+    },
+    "limiter": {
+      "attackTime": 0.005,
+      "decayTime": 0.05,
+      "preGain": 0.0
+    }
+  }
+}

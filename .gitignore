@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+*.dSYM/
+
+# Compiled binaries & local tools
+bin/gb_render
+bin/uv
+bin/uvx
+
+# Workspace runtime data, models, venvs, caches & outputs
+cache/
+models/
+venvs/
+repos/
+songs/
+voice_bank/
+outputs/
+
+# Large audio / model / soundfont assets
+*.wav
+*.mp3
+*.flac
+*.caf
+*.m4a
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.sf2
+
+# Environment
+.env
+.env.*

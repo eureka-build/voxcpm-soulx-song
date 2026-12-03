@@ -1,0 +1,78 @@
+{
+  "name": "campus_folk_88",
+  "title": "Bittersweet Mandarin Campus Folk",
+  "bpm": 88,
+  "key": "F Major",
+  "fade_in_sec": 0.40,
+  "fade_out_sec": 3.5,
+  "targets": {
+    "band_lufs": -16.2,
+    "lead_lufs": -13.2,
+    "harmony_lufs": -20.0,
+    "master_lufs": -13.0,
+    "peak_ceil": 0.891
+  },
+  "stem_gains": {
+    "acoustic_folk_l": 1.15,
+    "acoustic_nylon_r": 0.90,
+    "piano_folk": 0.72,
+    "gb_flute": 0.78,
+    "gb_upright_bass": 0.16,
+    "gb_strings": 1.15,
+    "gb_strat_clean": 0.18,
+    "folk_drums": 1.20,
+    "gb_shaker": 0.55
+  },
+  "de_esser": {
+    "band_hz": [6000, 8800],
+    "threshold_db": -24.5,
+    "max_reduction_db": 4.2
+  },
+  "ducking": {
+    "band_hz": [1000, 4000],
+    "threshold_db": -32.0,
+    "max_duck_db": 2.0
+  },
+  "lead_au_reverb": {
+    "reverb2": {
+      "dryWetMix": 23.0,
+      "decayTimeAt0Hz": 1.8,
+      "decayTimeAtNyquist": 0.95,
+      "minDelayTime": 0.012,
+      "maxDelayTime": 0.088
+    }
+  },
+  "harmony_au_reverb": {
+    "reverb2": {
+      "dryWetMix": 29.0,
+      "decayTimeAt0Hz": 2.1,
+      "decayTimeAtNyquist": 1.05,
+      "minDelayTime": 0.016,
+      "maxDelayTime": 0.095
+    }
+  },
+  "master_au_fx": {
+    "multiband": {
+      "pregain": 0.4,
+      "postgain": 0.0,
+      "crossover1": 130.0,
+      "crossover2": 1200.0,
+      "crossover3": 6000.0,
+      "threshold1": -20.0,
+      "threshold2": -18.0,
+      "threshold3": -18.0,
+      "threshold4": -20.0,
+      "headroom1": 6.0,
+      "headroom2": 6.0,
+      "headroom3": 6.0,
+      "headroom4": 6.0,
+      "attackTime": 0.015,
+      "releaseTime": 0.14
+    },
+    "limiter": {
+      "attackTime": 0.005,
+      "decayTime": 0.05,
+      "preGain": 0.0
+    }
+  }
+}
