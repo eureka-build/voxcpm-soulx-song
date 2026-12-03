@@ -133,6 +133,13 @@ copy_voice_from_bank() {
   cp -f "$VDIR/voice_aligned.wav" "$SONG_DIR/outputs/${PREFIX}_aligned.wav"
   cp -f "$VDIR/voice_metadata.json" "$SONG_DIR/outputs/${PREFIX}_metadata.json"
   echo "[init] Mounted voice '$VID' -> ${PREFIX}_{aligned.wav,metadata.json}"
+  if [ -d "$VDIR/breaths" ] && ls "$VDIR/breaths"/*.wav >/dev/null 2>&1; then
+    mkdir -p "$SONG_DIR/outputs/${PREFIX}_breaths"
+    cp -f "$VDIR/breaths"/*.wav "$SONG_DIR/outputs/${PREFIX}_breaths/"
+    local B_CNT
+    B_CNT=$(ls -1 "$SONG_DIR/outputs/${PREFIX}_breaths"/*.wav | wc -l | tr -d ' ')
+    echo "[init] Mounted $B_CNT real breath samples -> ${PREFIX}_breaths/"
+  fi
 }
 
 if [ -n "$LEAD_VOICE" ]; then

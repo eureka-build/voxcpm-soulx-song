@@ -19,8 +19,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import band_renderer as br  # noqa: E402
 import check_mandarin_tones as cmt  # noqa: E402
+import check_phrasing_gate as cpg  # noqa: E402
 import dsp_utils as dsp  # noqa: E402
 import export_lrc  # noqa: E402
+import register_voice as rv  # noqa: E402
+import synthesize_vocals_cached as svc  # noqa: E402
 import vocal_humanizer as vh  # noqa: E402
 
 
@@ -130,11 +133,85 @@ class PipelineSmokeTests(unittest.TestCase):
         self.assertEqual(len(adj_log), 2)
         self.assertTrue(np.all(np.isfinite(adj_out)))
 
-        # Verify 50 Hz expressive F0 curve builder
-        f0_str = vh.build_expressive_f0_for_segment(meta[0], sr=vh.SR, hop=vh.HOP, profile="natural")
+        # Verify 50 Hz expressive F0 curve builder + voiceless consonant protection
+        f0_str = vh.build_expressive_f0_for_segment(meta[0], sr=vh.SR, hop=vh.HOP, profile="natural", protect_unvoiced_consonants=True)
         f0_vals = [float(x) for x in f0_str.split()]
         self.assertGreater(len(f0_vals), 500)
         self.assertTrue(any(v > 100.0 for v in f0_vals))
+
+        # Check specific onset protection: zh_qing1 (60ms -> 3 frames == 0.0) vs voiced zh_man4 (0ms -> >0.0)
+        seg_cons = {
+            "index": "v1_test",
+            "duration": "0.50 0.50",
+            "text": "晴 慢",
+            "phoneme": "zh_qing1 zh_man4",
+            "note_pitch": "60 62",
+        }
+        f0_prot = [float(x) for x in vh.build_expressive_f0_for_segment(seg_cons, protect_unvoiced_consonants=True).split()]
+        self.assertEqual(f0_prot[0], 0.0)
+        self.assertEqual(f0_prot[1], 0.0)
+        self.assertEqual(f0_prot[2], 0.0)
+        self.assertGreater(f0_prot[3], 200.0)
+        # Note 2 starts at frame 25 (0.50s / 0.02s) with voiced initial 'm' -> not zeroed
+        self.assertGreater(f0_prot[25], 200.0)
+
+    def test_register_voice_health_audit_and_real_breaths(self) -> None:
+        import soundfile as sf
+
+        sr = 24000
+        t = np.linspace(0, 2.0, 2 * sr, endpoint=False)
+        # Healthy male chest prompt (130 Hz fundamental dominant in 80-200 Hz)
+        y_male = (0.35 * np.sin(2.0 * np.pi * 130.0 * t) + 0.08 * np.sin(2.0 * np.pi * 260.0 * t)).astype(np.float32)
+        meta_good = [{"time": [0, 2000], "text": "<SP> 你 好", "duration": "0.40 0.80 0.80", "note_pitch": "0 48 50"}]
+        h_pass = rv.audit_voice_health(y_male, sr, meta_good, "male")
+        self.assertTrue(h_pass["passed"])
+        self.assertGreater(h_pass["fund_energy_pct"], 80.0)
+
+        # Risky male prompt (min_note_pitch=35 < 40 and thin high-harmonic energy)
+        y_thin = (0.05 * np.sin(2.0 * np.pi * 130.0 * t) + 0.30 * np.sin(2.0 * np.pi * 450.0 * t)).astype(np.float32)
+        meta_bad = [{"time": [0, 2000], "text": "<SP> 你 好", "duration": "0.40 0.80 0.80", "note_pitch": "0 35 50"}]
+        h_fail = rv.audit_voice_health(y_thin, sr, meta_bad, "male")
+        self.assertFalse(h_fail["passed"])
+        self.assertEqual(len(h_fail["warnings"]), 2)
+
+        # Healthy female prompt
+        y_fem = (0.35 * np.sin(2.0 * np.pi * 260.0 * t)).astype(np.float32)
+        meta_fem = [{"time": [0, 2000], "text": "<SP> 你 好", "duration": "0.40 0.80 0.80", "note_pitch": "0 60 62"}]
+        self.assertTrue(rv.audit_voice_health(y_fem, sr, meta_fem, "female")["passed"])
+
+        # Real breath extraction + injection into humanize_vocal
+        rng = np.random.default_rng(7)
+        y_with_breath = y_male.copy()
+        # Put a natural bandlimited breath sound inside the 0.40s <SP> gap [0.05s..0.35s]
+        b_sl = rng.standard_normal(int(0.30 * sr))
+        from scipy.signal import butter, sosfiltfilt
+        b_filt = sosfiltfilt(butter(2, [900.0, 3800.0], btype="bandpass", fs=sr, output="sos"), b_sl)
+        b_filt = (b_filt / (np.sqrt(np.mean(b_filt ** 2)) + 1e-12) * 0.015).astype(np.float32)
+        y_with_breath[int(0.05 * sr) : int(0.05 * sr) + len(b_filt)] = b_filt
+
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "breaths"
+            saved = rv.extract_breath_samples(y_with_breath, sr, meta_good, bdir, max_samples=2)
+            self.assertGreaterEqual(len(saved), 1)
+            self.assertTrue(Path(saved[0]).exists())
+
+            ex_meta = json.loads((EXAMPLE_DIR / "outputs/02_lead_target_metadata.json").read_text(encoding="utf-8"))
+            dry = _make_harmonic_vocal(ex_meta, sr=vh.SR)
+            hum, rep = vh.humanize_vocal(dry, vh.SR, ex_meta, breath_samples_dir=bdir)
+            self.assertEqual(rep["breath_source"], "real_samples")
+            self.assertGreaterEqual(rep["breaths_added"], 1)
+            self.assertTrue(np.all(np.isfinite(hum)))
+
+    def test_synthesize_reroll_scoring(self) -> None:
+        meta = json.loads((EXAMPLE_DIR / "outputs/02_lead_target_metadata.json").read_text(encoding="utf-8"))
+        dry = _make_harmonic_vocal(meta, sr=svc.SR)
+        sc = svc.score_reroll_take(dry, meta[0], sr=svc.SR, ref_lo_pct=svc.compute_lo_energy_pct(dry, sr=svc.SR), asr_model=None)
+        self.assertLess(sc["f0_mae"], 0.20)
+        self.assertGreater(sc["score"], 85.0)
+        with tempfile.TemporaryDirectory() as td:
+            aud_p = Path(td) / "audition.wav"
+            svc._export_audition_strip([dry[:12000], dry[:12000]], aud_p, sr=svc.SR)
+            self.assertTrue(aud_p.exists())
 
     def test_band_renderer_midi_and_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -187,6 +264,123 @@ class PipelineSmokeTests(unittest.TestCase):
         self.assertEqual(fx_out.shape, (int(round(1.5 * sr)), 2))
         self.assertTrue(np.all(np.isfinite(fx_out)))
         self.assertLessEqual(float(np.max(np.abs(fx_out))), 0.90)
+
+    def test_phrasing_gate_classic_mandopop_and_antipatterns(self) -> None:
+        def make_seg(idx: str, items: list[tuple[str, str, int, float]]) -> dict:
+            tot_ms = int(round(sum(d for _, _, _, d in items) * 1000))
+            return {
+                "index": idx,
+                "language": "Mandarin",
+                "time": [0, tot_ms],
+                "duration": " ".join(f"{d:.4f}" for _, _, _, d in items),
+                "text": " ".join(t for t, _, _, _ in items),
+                "phoneme": " ".join(ph for _, ph, _, _ in items),
+                "note_pitch": " ".join(str(p) for _, _, p, _ in items),
+                "note_type": " ".join("1" if t == "<SP>" else "2" for t, _, _, _ in items),
+            }
+
+        # Case 1: Classic "Dense Verse -> Spacious Chorus" (密主疏副) ballad @ 90 BPM (10.667s per 4 bars)
+        classic_meta = [
+            make_seg(
+                "v1_a",
+                [("<SP>", "<SP>", 0, 0.45)]
+                + [("风", "zh_feng1", 57, 0.45)] * 8
+                + [("<SP>", "<SP>", 0, 0.75)]
+                + [("走", "zh_zou3", 58, 0.45)] * 8
+                + [("口", "zh_kou3", 57, 0.75), ("<SP>", "<SP>", 0, 1.517)],
+            ),
+            make_seg(
+                "v1_b",
+                [("<SP>", "<SP>", 0, 0.50)]
+                + [("夜", "zh_ye4", 58, 0.42)] * 8
+                + [("<SP>", "<SP>", 0, 0.80)]
+                + [("头", "zh_tou2", 58, 0.42)] * 7
+                + [("留", "zh_liu2", 57, 1.20), ("<SP>", "<SP>", 0, 1.867)],
+            ),
+            make_seg(
+                "pre1",
+                [("<SP>", "<SP>", 0, 0.50)]
+                + [("等", "zh_deng3", 60, 0.46)] * 7
+                + [("<SP>", "<SP>", 0, 1.20)]
+                + [("手", "zh_shou3", 60, 0.46)] * 6
+                + [("走", "zh_zou3", 62, 1.10), ("<SP>", "<SP>", 0, 1.887)],
+            ),
+            make_seg(
+                "ch1_a",
+                [("<SP>", "<SP>", 0, 0.40)]
+                + [("爱", "zh_ai4", 62, 0.45)] * 5
+                + [("口", "zh_kou3", 64, 1.40), ("<SP>", "<SP>", 0, 1.40)]
+                + [("梦", "zh_meng4", 62, 0.45)] * 5
+                + [("头", "zh_tou2", 65, 1.50), ("<SP>", "<SP>", 0, 1.467)],
+            ),
+            make_seg(
+                "ch1_b",
+                [("<SP>", "<SP>", 0, 0.40)]
+                + [("光", "zh_guang1", 61, 0.46)] * 6
+                + [("<SP>", "<SP>", 0, 1.50)]
+                + [("柔", "zh_rou2", 62, 0.46)] * 6
+                + [("够", "zh_gou4", 60, 1.55), ("<SP>", "<SP>", 0, 1.697)],
+            ),
+            make_seg(
+                "out_a",
+                [("<SP>", "<SP>", 0, 0.50)]
+                + [("记", "zh_ji4", 58, 0.42)] * 5
+                + [("<SP>", "<SP>", 0, 2.00)]
+                + [("久", "zh_jiu3", 57, 0.42)] * 4
+                + [("安", "zh_an1", 57, 1.80), ("<SP>", "<SP>", 0, 2.587)],
+            ),
+        ]
+        rep_classic = cpg.analyze_phrasing(classic_meta, bpm=90.0)
+        self.assertEqual(rep_classic["error_count"], 0, rep_classic["errors"])
+        self.assertEqual(rep_classic["warning_count"], 0, rep_classic["warnings"])
+        self.assertIn("密主疏副", rep_classic["archetype"])
+
+        # Case 2: Over-sustained monotonous template across Verses & Choruses
+        uniform_seg = lambda idx: make_seg(
+            idx,
+            [("<SP>", "<SP>", 0, 0.50)]
+            + [("风", "zh_feng1", 60, 0.40)] * 5
+            + [("口", "zh_kou3", 60, 1.50), ("<SP>", "<SP>", 0, 1.60)]
+            + [("夜", "zh_ye4", 60, 0.40)] * 5
+            + [("头", "zh_tou2", 60, 1.50), ("<SP>", "<SP>", 0, 1.567)],
+        )
+        rep_mono = cpg.analyze_phrasing(
+            [uniform_seg("v1_a"), uniform_seg("v1_b"), uniform_seg("ch1_a"), uniform_seg("ch1_b")],
+            bpm=90.0,
+        )
+        self.assertEqual(rep_mono["error_count"], 0)
+        warn_codes = {w["code"] for w in rep_mono["warnings"]}
+        self.assertIn("OVER_SUSTAINED_VERSE", warn_codes)
+        self.assertIn("MONOTONOUS_PHRASING", warn_codes)
+        self.assertIn("LOW_VC_CONTRAST", warn_codes)
+
+        # Case 3: Rapid-fire syllable wall + no breath rest + closed-vowel high long note
+        bad_meta = [
+            make_seg(
+                "v1_a",
+                [("<SP>", "<SP>", 0, 0.25)]
+                + [("快", "zh_kuai4", 58, 0.18)] * 6
+                + [("慢", "zh_man4", 58, 0.50)] * 10
+                + [("<SP>", "<SP>", 0, 0.25)],
+            ),
+            make_seg(
+                "ch1_a",
+                [("<SP>", "<SP>", 0, 1.00)]
+                + [("意", "zh_yi4", 65, 1.50)]
+                + [("口", "zh_kou3", 62, 0.50)] * 10
+                + [("<SP>", "<SP>", 0, 1.50)],
+            ),
+        ]
+        rep_bad = cpg.analyze_phrasing(bad_meta, bpm=90.0)
+        err_codes = {e["code"] for e in rep_bad["errors"]}
+        warn_codes_bad = {w["code"] for w in rep_bad["warnings"]}
+        self.assertIn("RAPID_FIRE_RUN", err_codes)
+        self.assertIn("NO_BREATH_REST", err_codes)
+        self.assertIn("CLOSED_VOWEL_HIGH_LONG", warn_codes_bad)
+        self.assertTrue(cpg.is_closed_mandarin_vowel("zh_yi4"))
+        self.assertTrue(cpg.is_closed_mandarin_vowel("zh_yu3"))
+        self.assertFalse(cpg.is_closed_mandarin_vowel("zh_kou3"))
+        self.assertFalse(cpg.is_closed_mandarin_vowel("zh_jiu3"))
 
 
 if __name__ == "__main__":

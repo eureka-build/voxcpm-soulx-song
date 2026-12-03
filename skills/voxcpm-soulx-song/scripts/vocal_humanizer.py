@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,7 @@ import numpy as np
 import pyworld as pw
 import soundfile as sf
 from scipy.ndimage import gaussian_filter1d
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, resample_poly, sosfiltfilt
 
 SR = 24000
 HOP = 480  # 20 ms (50 Hz) frame rate matching SoulX-Singer DataProcessor
@@ -283,16 +285,38 @@ def _parse_notes(meta: list[dict], falsetto_mode: str = "auto", profile_cfg: dic
     return notes
 
 
+_STRONG_UNVOICED_2 = ("ch", "sh", "zh")
+_STRONG_UNVOICED_1 = set("csxqfhkp t".replace(" ", ""))
+_UNASPIRATED_PLOSIVE_1 = set("bdgjz")
+
+
+def _unvoiced_onset_ms(phoneme_tok: str) -> float:
+    """Return initial consonant unvoiced protection window (ms) for Mandarin phonemes."""
+    if not phoneme_tok.startswith("zh_"):
+        return 0.0
+    body = re.sub(r"[1-5]$", "", phoneme_tok[3:].lower())
+    if not body:
+        return 0.0
+    if body.startswith(_STRONG_UNVOICED_2):
+        return 60.0
+    if body[0] in _STRONG_UNVOICED_1:
+        return 60.0
+    if body[0] in _UNASPIRATED_PLOSIVE_1:
+        return 40.0
+    return 0.0
+
+
 def build_expressive_f0_for_segment(
     seg: dict,
     sr: int = SR,
     hop: int = HOP,
     profile: str = "natural",
+    protect_unvoiced_consonants: bool = True,
 ) -> str:
     """Build frame-level expressive F0 contour (Hz, 20 ms hop) matching SoulX-Singer DataProcessor.
 
-    Adds human onset pitch scoops, short legato glides, delayed vibrato on sustained
-    notes (>= 0.65s), and gentle phrase-end pitch relaxation.
+    Adds voiceless consonant onset protection (`0.0 Hz` unvoiced guard), human onset pitch scoops,
+    short legato glides, delayed vibrato on sustained notes (>= 0.65s), and phrase-end releases.
     """
     cfg = PROFILES.get(profile, PROFILES["natural"])
     vib_depth = float(cfg.get("vibrato_depth_st", 0.20))
@@ -300,6 +324,7 @@ def build_expressive_f0_for_segment(
 
     durs = [float(x) for x in seg["duration"].split()]
     pitches = [int(x) for x in seg["note_pitch"].split()]
+    phonemes = seg.get("phoneme", "").split()
     opt_fal = _split_optional_floats(seg, "falsetto", len(durs))
 
     total_dur = float(sum(durs))
@@ -310,7 +335,7 @@ def build_expressive_f0_for_segment(
 
     dt = hop / float(sr)  # 0.02s per frame
     t_cur = 0.0
-    note_spans: list[tuple[int, int, int, bool, bool, bool]] = []
+    note_spans: list[tuple[int, int, int, bool, bool, bool, int]] = []
 
     for i, (d, p) in enumerate(zip(durs, pitches)):
         a = int(np.round(t_cur / dt))
@@ -321,15 +346,23 @@ def build_expressive_f0_for_segment(
         next_p = pitches[i + 1] if i + 1 < len(pitches) else 0
         is_fal = opt_fal[i] is not None and opt_fal[i] > 0.5
         if p > 0 and b > a:
-            f0_midi[a:b] = float(p)
-            voiced[a:b] = True
+            n_tot = b - a
+            uv_frames = 0
+            if protect_unvoiced_consonants and i < len(phonemes):
+                uv_ms = _unvoiced_onset_ms(phonemes[i])
+                if uv_ms > 0.0:
+                    uv_frames = int(round((uv_ms / 1000.0) / dt))
+                    uv_frames = min(uv_frames, max(0, int(0.30 * n_tot)), max(0, n_tot - 3))
+            v_a = a + uv_frames
+            f0_midi[v_a:b] = float(p)
+            voiced[v_a:b] = True
             is_start = prev_p == 0 or (p - prev_p >= 3)
             is_end = next_p == 0
-            note_spans.append((a, b, p, is_start, is_end, is_fal))
+            note_spans.append((v_a, b, p, is_start, is_end, is_fal, uv_frames))
         t_cur += d
 
-    # Apply human pitch inflections note by note
-    for span_i, (a, b, p, is_start, is_end, is_fal) in enumerate(note_spans):
+    # Apply human pitch inflections note by note strictly inside voiced vowel span [v_a, b)
+    for span_i, (a, b, p, is_start, is_end, is_fal, uv_frames) in enumerate(note_spans):
         n_len = b - a
         dur_note = n_len * dt
 
@@ -340,9 +373,9 @@ def build_expressive_f0_for_segment(
             k = np.arange(scoop_frames, dtype=np.float64) / float(scoop_frames)
             f0_midi[a : a + scoop_frames] += scoop_st * 0.5 * (1.0 + np.cos(np.pi * k))
 
-        # 2. Legato glide across consecutive voiced notes (1..7 st)
-        if span_i > 0:
-            pa, pb, pp, _, _, _ = note_spans[span_i - 1]
+        # 2. Legato glide across consecutive voiced notes (only when onset is not unvoiced consonant)
+        if span_i > 0 and uv_frames == 0:
+            pa, pb, pp, _, _, _, _ = note_spans[span_i - 1]
             if pb == a and 1 <= abs(p - pp) <= 7 and (pb - pa) >= 4 and n_len >= 4:
                 # 1 frame pre-slide, 1 frame post-slide
                 f0_midi[pb - 1] = 0.72 * pp + 0.28 * p
@@ -377,10 +410,17 @@ def build_expressive_f0_for_meta(
     sr: int = SR,
     hop: int = HOP,
     profile: str = "natural",
+    protect_unvoiced_consonants: bool = True,
 ) -> list[dict]:
     out = copy.deepcopy(meta)
     for seg in out:
-        seg["f0"] = build_expressive_f0_for_segment(seg, sr=sr, hop=hop, profile=profile)
+        seg["f0"] = build_expressive_f0_for_segment(
+            seg,
+            sr=sr,
+            hop=hop,
+            profile=profile,
+            protect_unvoiced_consonants=protect_unvoiced_consonants,
+        )
     return out
 
 
@@ -634,15 +674,41 @@ def apply_falsetto_zones(
     return out.astype(np.float32), falsetto_log
 
 
+def _load_real_breath_clips(breath_samples_dir: Path | None, target_sr: int) -> list[np.ndarray]:
+    if not breath_samples_dir:
+        return []
+    bdir = Path(breath_samples_dir)
+    if not bdir.is_dir():
+        return []
+    clips: list[np.ndarray] = []
+    for wav_p in sorted(bdir.glob("*.wav")):
+        try:
+            clip, b_sr = sf.read(wav_p, dtype="float32")
+        except Exception:
+            continue
+        if clip.ndim > 1:
+            clip = clip.mean(axis=1)
+        if len(clip) < int(0.06 * b_sr):
+            continue
+        if b_sr != target_sr:
+            g = math.gcd(int(target_sr), int(b_sr))
+            clip = resample_poly(clip.astype(np.float64), int(target_sr) // g, int(b_sr) // g)
+        else:
+            clip = clip.astype(np.float64)
+        clips.append(clip)
+    return clips
+
+
 def add_subtle_breaths(
     y: np.ndarray,
     sr: int,
     notes: list[dict[str, Any]],
     breath_db: float = -36.0,
-) -> tuple[np.ndarray, int]:
+    breath_samples_dir: Path | None = None,
+) -> tuple[np.ndarray, int, str]:
     """Inject quiet natural pre-phrase breath inhales strictly inside rests before phrase starts."""
     if breath_db <= -60.0:
-        return y, 0
+        return y, 0, "disabled"
 
     out = y.astype(np.float64).copy()
     voiced_mask = np.zeros(len(out), dtype=bool)
@@ -655,6 +721,9 @@ def add_subtle_breaths(
     vocal_rms = float(np.sqrt(np.mean(out[voiced_mask] ** 2))) if np.any(voiced_mask) else float(np.sqrt(np.mean(out ** 2)))
     target_rms = vocal_rms * (10.0 ** (breath_db / 20.0))
 
+    real_clips = _load_real_breath_clips(breath_samples_dir, sr)
+    breath_source = "real_samples" if real_clips else "synthetic_noise"
+
     sos_bp = butter(2, [850.0, 4200.0], btype="bandpass", fs=sr, output="sos")
     sos_form = butter(2, [1500.0, 2200.0], btype="bandpass", fs=sr, output="sos")
     rng = np.random.default_rng(42)
@@ -663,29 +732,48 @@ def add_subtle_breaths(
     for n in notes:
         if not n["is_major_phrase_start"]:
             continue
-        dur_b = 0.145
         gap = 0.018
-        b_end = int(round((n["t0"] - gap) * sr))
-        b_start = b_end - int(round(dur_b * sr))
-        if b_start < 0 or b_end > len(out):
-            continue
-        # Only insert if preceding space is genuinely quiet so we never step on vocal tails
-        pre_rms = float(np.sqrt(np.mean(out[b_start:b_end] ** 2)))
-        if pre_rms > target_rms * 2.5:
-            continue
+        if real_clips:
+            base_clip = real_clips[count % len(real_clips)].copy()
+            m = len(base_clip)
+            b_end = int(round((n["t0"] - gap) * sr))
+            b_start = b_end - m
+            if b_start < 0 or b_end > len(out):
+                continue
+            pre_rms = float(np.sqrt(np.mean(out[b_start:b_end] ** 2)))
+            if pre_rms > target_rms * 2.5:
+                continue
+            fade = min(int(round(0.015 * sr)), m // 4)
+            if fade > 1:
+                ramp = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, fade)))
+                base_clip[:fade] *= ramp
+                base_clip[-fade:] *= ramp[::-1]
+            jitter_db = float(rng.uniform(-1.5, 1.5))
+            b_rms = float(np.sqrt(np.mean(base_clip ** 2)) + 1e-12)
+            out[b_start:b_end] += base_clip * ((target_rms * (10.0 ** (jitter_db / 20.0))) / b_rms)
+        else:
+            dur_b = 0.145
+            b_end = int(round((n["t0"] - gap) * sr))
+            b_start = b_end - int(round(dur_b * sr))
+            if b_start < 0 or b_end > len(out):
+                continue
+            # Only insert if preceding space is genuinely quiet so we never step on vocal tails
+            pre_rms = float(np.sqrt(np.mean(out[b_start:b_end] ** 2)))
+            if pre_rms > target_rms * 2.5:
+                continue
 
-        m = b_end - b_start
-        noise = rng.standard_normal(m)
-        filtered = _apply_sos(noise, sos_bp) + 0.65 * _apply_sos(noise, sos_form)
-        u = np.linspace(0.0, 1.0, m, dtype=np.float64)
-        # Asymmetric inhale swell (soft start, gentle peak ~65%, fast quiet close before consonant)
-        env = np.where(u < 0.65, np.sin(0.5 * np.pi * (u / 0.65)), np.cos(0.5 * np.pi * ((u - 0.65) / 0.35)))
-        breath = filtered * env
-        b_rms = float(np.sqrt(np.mean(breath ** 2)) + 1e-12)
-        out[b_start:b_end] += breath * (target_rms / b_rms)
+            m = b_end - b_start
+            noise = rng.standard_normal(m)
+            filtered = _apply_sos(noise, sos_bp) + 0.65 * _apply_sos(noise, sos_form)
+            u = np.linspace(0.0, 1.0, m, dtype=np.float64)
+            # Asymmetric inhale swell (soft start, gentle peak ~65%, fast quiet close before consonant)
+            env = np.where(u < 0.65, np.sin(0.5 * np.pi * (u / 0.65)), np.cos(0.5 * np.pi * ((u - 0.65) / 0.35)))
+            breath = filtered * env
+            b_rms = float(np.sqrt(np.mean(breath ** 2)) + 1e-12)
+            out[b_start:b_end] += breath * (target_rms / b_rms)
         count += 1
 
-    return out.astype(np.float32), count
+    return out.astype(np.float32), count, breath_source
 
 
 def analyze_vocal_expression(y: np.ndarray, sr: int, meta: list[dict]) -> dict[str, Any]:
@@ -762,6 +850,7 @@ def humanize_vocal(
     falsetto_mode: str = "auto",
     breath_db: float | None = None,
     enable_breaths: bool = True,
+    breath_samples_dir: Path | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Run full humanization pipeline on a mono dry vocal signal."""
     if profile not in PROFILES:
@@ -775,6 +864,7 @@ def humanize_vocal(
             "after": before_metrics,
             "falsetto_notes": [],
             "breaths_added": 0,
+            "breath_source": "disabled",
         }
 
     cfg = PROFILES[profile]
@@ -789,11 +879,18 @@ def humanize_vocal(
     # 3. Note-Aware Long-Note Loudness Arch (soft attack -> mid swell -> tail taper)
     work = apply_loudness_contour(work, sr, notes, cfg)
 
-    # 4. Subtle Organic Pre-Phrase Breaths
+    # 4. Subtle Organic Pre-Phrase Breaths (prefer same-voice extracted breath samples)
     b_level = float(cfg["breath_db"]) if breath_db is None else float(breath_db)
     n_breaths = 0
+    breath_source = "disabled"
     if enable_breaths and b_level > -60.0:
-        work, n_breaths = add_subtle_breaths(work, sr, notes, breath_db=b_level)
+        work, n_breaths, breath_source = add_subtle_breaths(
+            work,
+            sr,
+            notes,
+            breath_db=b_level,
+            breath_samples_dir=breath_samples_dir,
+        )
 
     # Soft safety ceiling below 0 dBFS so intermediate WAV never clips
     pk = float(np.max(np.abs(work)))
@@ -808,6 +905,7 @@ def humanize_vocal(
         "after": after_metrics,
         "falsetto_notes": falsetto_log,
         "breaths_added": n_breaths,
+        "breath_source": breath_source,
     }
     return work.astype(np.float32), report
 
@@ -820,19 +918,25 @@ def main() -> None:
     parser.add_argument("--profile", default="natural", choices=list(PROFILES.keys()))
     parser.add_argument("--falsetto-mode", default="auto", choices=["auto", "manual", "off"])
     parser.add_argument("--breath-db", type=float, default=None)
+    parser.add_argument("--breath-dir", default=None, help="Directory of real extracted breath WAVs (auto-checks <in_wav_dir>/01_lead_breaths)")
     parser.add_argument("--no-breaths", action="store_true")
     parser.add_argument("--report-json", default=None)
     parser.add_argument("--emit-f0-meta", default=None, help="Write metadata JSON populated with expressive 50 Hz F0 curves for --control melody")
+    parser.add_argument("--no-consonant-protect", action="store_true", help="Disable voiceless consonant onset F0=0 protection in --emit-f0-meta")
     args = parser.parse_args()
 
     meta = json.loads(Path(args.target_meta).read_text(encoding="utf-8"))
 
     if args.emit_f0_meta:
-        f0_meta = build_expressive_f0_for_meta(meta, profile=args.profile)
+        f0_meta = build_expressive_f0_for_meta(
+            meta,
+            profile=args.profile,
+            protect_unvoiced_consonants=not args.no_consonant_protect,
+        )
         out_meta_p = Path(args.emit_f0_meta)
         out_meta_p.parent.mkdir(parents=True, exist_ok=True)
         out_meta_p.write_text(json.dumps(f0_meta, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[humanizer] Wrote expressive F0 metadata -> {out_meta_p} ({len(f0_meta)} segments)")
+        print(f"[humanizer] Wrote expressive F0 metadata -> {out_meta_p} ({len(f0_meta)} segments, consonant_protect={not args.no_consonant_protect})")
 
     if not args.in_wav or not args.out_wav:
         if args.emit_f0_meta:
@@ -843,6 +947,10 @@ def main() -> None:
     if y.ndim > 1:
         y = y.mean(axis=1)
 
+    breath_dir: Path | None = Path(args.breath_dir) if args.breath_dir else (Path(args.in_wav).resolve().parent / "01_lead_breaths")
+    if not breath_dir.is_dir():
+        breath_dir = None
+
     out, report = humanize_vocal(
         y,
         sr,
@@ -851,6 +959,7 @@ def main() -> None:
         falsetto_mode=args.falsetto_mode,
         breath_db=args.breath_db,
         enable_breaths=not args.no_breaths,
+        breath_samples_dir=breath_dir,
     )
 
     out_p = Path(args.out_wav)
@@ -870,7 +979,7 @@ def main() -> None:
     print(f"Falsetto Notes ({len(report['falsetto_notes'])}):")
     for fn in report["falsetto_notes"]:
         print(f"  - [{fn['seg_index']}] '{fn['text']}' MIDI={fn['pitch']} ({fn['t0']:.2f}s-{fn['t1']:.2f}s)")
-    print(f"Organic Pre-Phrase Breaths Added: {report['breaths_added']}")
+    print(f"Organic Pre-Phrase Breaths Added: {report['breaths_added']} (source={report['breath_source']})")
 
     if args.report_json:
         rp = Path(args.report_json)

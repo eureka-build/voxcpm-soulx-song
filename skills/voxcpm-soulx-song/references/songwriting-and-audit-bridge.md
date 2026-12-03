@@ -35,14 +35,19 @@ In our local macOS production engine, **Stage 2 + Stage 3 play the role of `mc-r
   - `outputs/02_lead_target_metadata.json` (and optional `02_harmony_target_metadata.json`),
   - `outputs/02_arrangement.json`,
   - `scripts/03_render_*_band.py` (EXS + FluidR3 + Apple Loops stems).
-- **Mandatory Mandarin Tone Gate (Right After Stage 2, Before Stage 4 Synthesis)**:
+- **Mandatory Mandarin Tone & Phrasing Gates (Right After Stage 2, Before Stage 4 Synthesis)**:
   ```bash
   "$ROOT/venvs/soulx/bin/python" \
     "$ROOT/skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py" \
     --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
     --high-only
+
+  "$ROOT/venvs/soulx/bin/python" \
+    "$ROOT/skills/voxcpm-soulx-song/scripts/check_phrasing_gate.py" \
+    --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
+    --strict
   ```
-  Apply `lw-tone-check` §5 & §6: read flagged `HIGH` phrases aloud (`v1`/`pre`/`ch`/`br`); resolve awkward meaning flips via word swap (`换字`), word order (`改词序`), note lengthening, or a 1–2 st melodic adjustment BEFORE spending GPU synthesis time.
+  Apply `lw-tone-check` §5 & §6: read flagged `HIGH` phrases aloud (`v1`/`pre`/`ch`/`br`); resolve awkward meaning flips via word swap (`换字`), word order (`改词序`), note lengthening, or a 1–2 st melodic adjustment BEFORE spending GPU synthesis time. Review any [mandopop-phrasing-rules.md](./mandopop-phrasing-rules.md) warnings (`OVER_SUSTAINED_VERSE`, `MONOTONOUS_PHRASING`, `LOW_VC_CONTRAST`, `CLOSED_VOWEL_HIGH_LONG`) so Verses stay crisp and Choruses earn their long sustains.
 
 ### 4. Post-Generation Audit (`mc-ai-tell-audit` + `qa_verify_song.py` + `read_file`)
 Objective metrics (`LUFS`, `TruePeak`, `F0 MAE`, `ASR CER`, `Timbre Consistency`) do not catch musical monotony, awkward breath placement, or abrupt endings. Always pair `qa_verify_song.py` with `mc-ai-tell-audit` AND direct listening (`read_file` on Verse/Chorus/Outro clips):
@@ -54,4 +59,5 @@ Objective metrics (`LUFS`, `TruePeak`, `F0 MAE`, `ASR CER`, `Timbre Consistency`
 | 副歌突然变声线 / 男女漂移 | `qa_verify_song.py` Timbre check + `read_file` | Remove unstable secondary prompt (`--climax-prompt-wav`); keep single verified prompt (`01_lead_aligned.wav`) |
 | 歌词唱出来被听错（倒字） | `check_mandarin_tones.py` + ASR log | Fix `POLY_PHRASE_OVERRIDES` or `lw-tone-check` §6 (`换字` / `改词序` / `微调音高`) in `02_build_*_score.py` |
 | 长音平直像机器人 | `VOCAL EXPRESSION METRICS` | Ensure `"loudness_db"` is unset in score metadata & re-run `vocal_humanizer.py --profile natural` |
+| 全曲节奏模板化 / 主歌拖腔过密 / 赶拍喘不过气 | `check_phrasing_gate.py` | Keep Verses to `0–1` long note (`>= 1.0s`), preserve Verse/Chorus contrast (`密主疏副` or `疏主阔副`), add `>= 0.55–0.80s` breath rests + instrument Call-and-Response |
 | 结尾突然截断、没有余韵 | `Outro Tail` (`read_file` clip) | Keep `outro_tail` bars + `fade_out_sec` + `apply_apple_au_fx(..., tail_sec=1.5)` in `04_mix_master*.py` |

@@ -27,15 +27,34 @@ Meanwhile, specification-driven skill libraries like [`jtydhr88/music-compositio
 
 ---
 
+## Core Engineering Highlights
+
+If you are evaluating how this workflow bridges AI songwriting specs to controllable local audio, five mechanisms stand out:
+
+1. **Classic-Mandopop-Calibrated Section-Aware Phrasing & Breath Gate** ([`check_phrasing_gate.py`](skills/voxcpm-soulx-song/scripts/check_phrasing_gate.py) + [`mandopop-phrasing-rules.md`](skills/voxcpm-soulx-song/references/mandopop-phrasing-rules.md))
+   - Calibrated against iconic Mandarin ballads (*《十年》*, *《晴天》*, *《遇见》*, *《突然好想你》*, *《可惜不是你》*) to avoid uniform "AI chanting" templates.
+   - Separates **hard acoustic red lines** (`--strict`: `< 0.13s` notes, machine-gun rapid-fire runs, `> 86%` vocal duty, `< 0.45s` breath rests, `> 26` chars/4 bars ballad ceiling) from **section-aware musical targets** (crisp `0–1` long-note Verses, Pre-Chorus breath lift, `1–2` open-vowel sustained hooks in Chorus/Bridge, closed-vowel high-note warnings, and Verse/Chorus contrast across **Archetype A「密主疏副」** Dense Verse → Spacious Chorus and **Archetype B「疏主阔副」** Spacious Verse → Elevated Chorus), pairing `>= 1.1s` rests with instrumental **Call-and-Response**.
+2. **Anti-Gender-Collapse Voice Health Audit & Same-Voice Real Breath Bank** ([`register_voice.py`](skills/voxcpm-soulx-song/scripts/register_voice.py) + [`init_song_project.sh`](skills/voxcpm-soulx-song/scripts/init_song_project.sh) + [`vocal_humanizer.py`](skills/voxcpm-soulx-song/scripts/vocal_humanizer.py))
+   - Runs an automated acoustic health audit (`80–200 Hz` chest-energy share, pitch-floor stability, clipping) before archiving voices into `voice_bank/`, catching timbre-unstable prompts before synthesis.
+   - Automatically extracts real breath clips from the *same* VoxCPM2 voice prompt into `voice_bank/<id>/breaths/`, mounts them into `outputs/01_lead_breaths/` during scaffolding, and splices organic same-voice inhales into phrase rests (with shaped-DSP fallback).
+3. **SHA-256 Segment Caching & Localized Best-of-N Blind Audition** ([`synthesize_vocals_cached.py`](skills/voxcpm-soulx-song/scripts/synthesize_vocals_cached.py))
+   - Edit a line or re-roll only problematic segments (`--reroll-indices v2_b,br_a --takes 3`) while untouched segments hit cache; candidates are automatically scored on `pyworld` F0 MAE + Paraformer ASR CER + timbre consistency and exported as concatenated blind-audition strips + `reroll_report.json`.
+4. **Consonant-Protected 5-Pillar Sample-Domain Vocal Humanization** ([`vocal_humanizer.py`](skills/voxcpm-soulx-song/scripts/vocal_humanizer.py))
+   - Adds long-note loudness arches (soft attack → mid swell → tail taper), verse-to-chorus chest tension curves, windowed `pyworld` airy falsetto, same-voice real breaths, plus optional consonant-protected 50 Hz F0 curves (`--control melody --humanize-f0` with voiceless consonant onset `F0=0` protection so vibrato never blurs diction).
+5. **Pre-Synthesis Mandarin `倒字` Gate & Dual-Backend Studio Stems** ([`check_mandarin_tones.py`](skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py) + [`band_renderer.py`](skills/voxcpm-soulx-song/scripts/band_renderer.py))
+   - Catches incoming-interval tone-melody conflicts before GPU synthesis (`0` high-risk `倒字` verified) and renders 9 studio-grade 100% native macOS GarageBand stems (`EXS`/`CAF`/`Alchemy`/`Apple Loops` + Apple AU mastering) with cross-platform Linux FluidSynth + pure-DSP fallback.
+
+---
+
 ## Honest Strengths & Limitations
 
 Because this is an experimental attempt rather than a commercial black-box product, here is a candid assessment based on real end-to-end runs:
 
 ### Strengths
-- **100% local, editable, bar- & syllable-accurate control**: Every word, phoneme, MIDI pitch, chord voicing, and instrument entry/exit lives in local JSON/Python files. SHA-256 segment caching (`synthesize_vocals_cached.py`) lets you tweak 1–2 lyric lines and re-synthesize only changed segments in seconds instead of re-rolling the whole track.
+- **100% local, editable, bar- & syllable-accurate control**: Every word, phoneme, MIDI pitch, chord voicing, and instrument entry/exit lives in local JSON/Python files. SHA-256 segment caching + localized Best-of-N reroll (`synthesize_vocals_cached.py --reroll-indices`) lets you tweak or re-audition 1–2 segments in seconds without re-rolling the whole track.
 - **Real DAW-ready deliverables**: Outputs 48 kHz stereo master `.wav`, 320 kbps `.mp3`, synced `.lrc` lyrics, 9 individual GarageBand instrument stems (`gb_render.swift` + `gb_caf_sampler.py`), and a Bar-1 aligned vocal + multi-track MIDI `garageband_pack/`.
-- **Measurable Mandarin singing QA**: Includes a pre-synthesis Mandarin `倒字` (tone-melody conflict) detector (`check_mandarin_tones.py`), `pyworld` F0 MAE auto-reroll (`0.13–0.16 st` achieved), Paraformer Chinese ASR intelligibility check (`1.86%–2.99%` CER), and spectral timbre/gender drift detection.
-- **Reusable Voice Bank & sample-domain vocal humanization**: `register_voice.py` archives frame-aligned voices for cross-song reuse, while `vocal_humanizer.py` adds long-note loudness arches, chorus chest-tension curves, windowed `pyworld` falsetto, and subtle pre-phrase breaths without smudging consonants.
+- **Measurable Mandarin singing & phrasing QA**: Combines pre-synthesis Mandarin `倒字` checking (`check_mandarin_tones.py`) and section-aware phrasing/breath gating (`check_phrasing_gate.py`) with `pyworld` F0 MAE auto-reroll (`0.13–0.16 st` achieved), Paraformer Chinese ASR CER (`1.86%–6.86%`), and spectral timbre/gender drift detection.
+- **Voice health audit, real breath bank & sample-domain humanization**: `register_voice.py` health-audits frame-aligned voices and extracts same-voice breath samples for cross-song reuse, while `vocal_humanizer.py` adds long-note loudness arches, chorus chest-tension curves, windowed `pyworld` falsetto, and organic breaths without smudging consonants.
 
 ### Limitations & Known Weaknesses
 - **Audible AI tells remain in subtle passages**: Micro-phrasing, expressive vocal runs, breathy transitions, and nuanced emotional inflections still lag behind skilled human singers and top commercial end-to-end cloud models. Human listening (`mc-ai-tell-audit`) and selective segment re-rendering remain essential.
@@ -79,11 +98,11 @@ This repository stands on top of several open-source projects and explicitly cre
 
 ```mermaid
 flowchart LR
-  Gate["Pre-Flight Gate<br/>(solo / same-harmony / duet<br/>+ Expression Profile)"] --> S0["Stage 0: Scaffold & Voice Bank<br/>(init_song_project.sh)"]
-  S0 --> S1["Stage 1: VoxCPM2 Timbre Design<br/>+ SoulX Frame Alignment<br/>+ register_voice.py"]
-  S1 --> S2["Stage 2: Score & Lyrics<br/>(LYR-SPEC + ARR-SPEC<br/>+ check_mandarin_tones.py)"]
+  Gate["Pre-Flight Gate<br/>(solo / same-harmony / duet<br/>+ Expression Profile)"] --> S0["Stage 0: Scaffold & Voice Bank<br/>(init_song_project.sh + real breaths)"]
+  S0 --> S1["Stage 1: VoxCPM2 Timbre Design<br/>+ SoulX Frame Alignment<br/>+ register_voice.py (audit & breaths)"]
+  S1 --> S2["Stage 2: Score & Phrasing Gates<br/>(LYR-SPEC + ARR-SPEC<br/>+ check_mandarin_tones + check_phrasing_gate)"]
   S2 --> S3["Stage 3: 100% GarageBand Band<br/>(gb_render.swift + gb_caf_sampler.py<br/>+ Apple Loops)"]
-  S2 --> S4["Stage 4: Cached SoulX SVS<br/>(synthesize_vocals_cached.py<br/>+ vocal_humanizer.py)"]
+  S2 --> S4["Stage 4: Cached SoulX SVS<br/>(Best-of-N reroll + vocal_humanizer.py<br/>with same-voice breaths)"]
   S3 --> S5["Stage 5: Studio Mix & Apple AU Master<br/>(dsp_utils.py + export_lrc.py)"]
   S4 --> S5
   S5 --> S6["Stage 6: Objective QA & Audio Audit<br/>(qa_verify_song.py + mc-ai-tell-audit)"]
@@ -157,11 +176,31 @@ python3 skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py \
   --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
   --high-only
 
+# Check section-aware phrasing, breath rests, and Verse/Chorus contrast
+python3 skills/voxcpm-soulx-song/scripts/check_phrasing_gate.py \
+  --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
+  --strict
+
+# Audit voice health & extract same-voice breath clips into voice_bank/
+"$VOXCPM_SOULX_ROOT/venvs/soulx/bin/python" skills/voxcpm-soulx-song/scripts/register_voice.py \
+  --backfill-breaths zh_male_campus_youth_rainy_121Hz
+
+# Localized Best-of-N reroll & blind-audition strip export for selected segments
+"$VOXCPM_SOULX_ROOT/venvs/soulx/bin/python" skills/voxcpm-soulx-song/scripts/synthesize_vocals_cached.py \
+  --song-dir "$SONG_DIR" --role lead \
+  --prompt-wav "$SONG_DIR/outputs/01_lead_aligned.wav" \
+  --prompt-meta "$SONG_DIR/outputs/01_lead_metadata.json" \
+  --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
+  --out-wav "$SONG_DIR/outputs/03_lead_vocal_dry.wav" \
+  --reroll-indices v2_b,br_a --takes 3 \
+  --audition-dir "$SONG_DIR/outputs/auditions"
+
 # Re-sculpt expression on an existing 24 kHz dry vocal (~2s)
-python3 skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
+"$VOXCPM_SOULX_ROOT/venvs/soulx/bin/python" skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
   --in-wav "$SONG_DIR/outputs/03_lead_vocal_dry.wav" \
   --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
   --out-wav "$SONG_DIR/outputs/03_lead_vocal_humanized.wav" \
+  --breath-dir "$SONG_DIR/outputs/01_lead_breaths" \
   --profile natural --falsetto-mode auto
 ```
 
@@ -193,22 +232,24 @@ voxcpm-soulx-song/
         │   ├── exs_inventory.json
         │   ├── garageband-exs-inventory.md
         │   ├── human-vocal-expression.md
+        │   ├── mandopop-phrasing-rules.md
         │   ├── songwriting-and-audit-bridge.md
         │   ├── styles-and-arrangements.md
         │   └── troubleshooting-and-qa.md
         └── scripts/
             ├── band_renderer.py             # Cross-platform Stage 3 backend dispatcher (garageband | fluidsynth)
             ├── check_mandarin_tones.py      # Mandarin dao-zi tone-vs-melody conflict detector
+            ├── check_phrasing_gate.py       # Classic-Mandopop-calibrated section-aware phrasing & breath gate
             ├── dsp_utils.py                 # 48 kHz EQ, split-band de-esser, vocal ducking, Apple AU FX
             ├── export_lrc.py                # Synced .lrc lyrics exporter
             ├── gb_caf_sampler.py            # Direct GarageBand .caf / Alchemy sampler (Steinway, SoCal, Rhodes, Acoustic)
             ├── gb_render.swift              # Swift AVAudioEngine offline EXS + Apple AU renderer & probe
-            ├── init_song_project.sh         # Portable project scaffold & voice bank mounter
+            ├── init_song_project.sh         # Portable project scaffold, voice bank & real-breath mounter
             ├── probe_exs_inventory.py       # Batch .exs audibility prober
             ├── qa_verify_song.py            # LUFS, TruePeak, phase, F0 MAE, timbre drift & Paraformer ASR QA
-            ├── register_voice.py            # Validate & archive voices into voice_bank/
-            ├── synthesize_vocals_cached.py  # SHA-256 cached segment synthesis + F0 MAE reroll
-            └── vocal_humanizer.py           # 5-pillar human singing expression engine
+            ├── register_voice.py            # Acoustic health audit, breath extractor & voice_bank/ archiver
+            ├── synthesize_vocals_cached.py  # SHA-256 cached synthesis, F0 MAE / CER Best-of-N reroll & blind-audition exporter
+            └── vocal_humanizer.py           # 5-pillar human expression engine (+ real breaths & consonant-protected F0)
 ```
 
 ---
@@ -222,6 +263,7 @@ Measurements recorded on local test runs (audio outputs are not committed to thi
 | **《小城与你们》(Mandopop, 94 BPM)** | Duet (EXS + FluidR3) | `-12.21 LUFS` / `-1.00 dBFS` (`-0.84 dBTP`) | `+0.773` / `+0.908` | `0.13 st` (`377` notes) | `1.86%` (`7/377`) | — |
 | **《风吹过操场》(Campus Folk, 88 BPM)** | Solo (`natural` expression) | — | — | `0.16 st` | `2.99%` (`14/468`) | `0` |
 | **《雨停在旧路口》(Rainy Pop, 90 BPM)** | Solo (100% Native GarageBand) | `-12.90 LUFS` / `-1.16 dBFS` (`-0.33 dBTP`) | `+0.816` / `+0.901` | `0.16 st` (`371` notes) | — | `0` (`18/18` segs) |
+| **《雨停在旧路口（82 BPM 慢板呼吸版）》(Rainy Pop Slow, 82 BPM)** | Solo (100% Native GarageBand, Real Breaths + Best-of-N) | `-13.14 LUFS` / `-1.16 dBFS` (`-0.25 dBTP`) | `+0.773` / `+0.885` | `0.13 st` (`175` notes) | `6.86%` (`12/175`) | `0` (`14/14` segs) |
 
 ---
 

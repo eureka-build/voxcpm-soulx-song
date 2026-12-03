@@ -26,6 +26,7 @@ Use this runbook to compose, arrange, synthesize, humanize, mix, master, and ver
   - Pretrained weights: `$ROOT/models/soulx_pretrained/{SoulX-Singer,SoulX-Singer-Preprocess}` (symlinked into `repos/SoulX-Singer/pretrained_models`)
 - **Human Vocal Expression Engine**: [vocal_humanizer.py](./scripts/vocal_humanizer.py) & [human-vocal-expression.md](./references/human-vocal-expression.md)
 - **Mandarin Tone (`倒字`) Checker**: [check_mandarin_tones.py](./scripts/check_mandarin_tones.py)
+- **Mandopop Phrasing & Breath Gate**: [check_phrasing_gate.py](./scripts/check_phrasing_gate.py) & [mandopop-phrasing-rules.md](./references/mandopop-phrasing-rules.md)
 - **Companion Songwriting, Arrangement & Audit Skills Ecosystem** (sibling skills when installed via `scripts/install_companion_skills.sh`, bridge guide: [songwriting-and-audit-bridge.md](./references/songwriting-and-audit-bridge.md)):
   - **Lyrics From Scratch**: `lw-workflow` (perspective, verse vs chorus role, `LYR-SPEC`) -> `lw-mandarin` (十三辙 rhymes, syllable cadence, singability) -> `lw-tone-check` (`倒字` inspection).
   - **Arrangement & Structure**: `mc-workflow` (`ARR-SPEC` speed/instruments/vocals) -> `mc-arrangement-arch` (energy arc, entry/exit layering, subtractive drops, ending fade).
@@ -150,6 +151,7 @@ Creates `$SONG_DIR/{scripts,outputs/stems,garageband_pack}`, writes `outputs/00_
   4. Validate `seg["phoneme"].split()` (whitespace-split tokens, never iterating string characters!) against `soulxsinger/utils/phoneme/phone_set.json` (`bad=[]`).
   5. Optional expressive per-note arrays aligned with `duration` (`"falsetto"`, `"tension"`, `"loudness_db"` — see [human-vocal-expression.md](./references/human-vocal-expression.md)).
   6. **Mandarin Tone Gate (`lw-tone-check`)**: run [check_mandarin_tones.py](./scripts/check_mandarin_tones.py) on `02_lead_target_metadata.json` before Stage 4 synthesis to catch high-risk `倒字` syllables early.
+  7. **Section-Aware Phrasing & Breath Gate**: run [check_phrasing_gate.py](./scripts/check_phrasing_gate.py) (`--target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" --strict`) before Stage 4 synthesis to block rushed/suffocating runs (`< 0.13s`, `> 86%` duty, missing breath rests) and verify Verse/Chorus density contrast (`密主疏副` or `疏主阔副`) without over-sustaining every 4-bar phrase ([mandopop-phrasing-rules.md](./references/mandopop-phrasing-rules.md)).
 
 ### Stage 3: Cross-Platform Band Rendering (`band_renderer.py` — `garageband` / `fluidsynth`)
 Render 48 kHz stereo stems into `outputs/stems/`:
