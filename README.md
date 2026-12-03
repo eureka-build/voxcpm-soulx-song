@@ -1,39 +1,79 @@
-# VoxCPM-SoulX-Song
+# voxcpm-soulx-song
 
-> **End-to-end macOS AI Song Production Skill & Studio Pipeline** — Combining **VoxCPM2** (Voice Timbre Design), **SoulX-Singer** (MIDI Score-Controlled Singing Synthesis), **5-Pillar Human Vocal Expression Sculpting**, **100% Native GarageBand EXS/CAF/Alchemy Band Rendering**, **Mandarin Tone (`倒字`) Checking**, and **Apple AudioUnit Mastering**.
+English · [中文版](README_ZH.md)
 
-[English](#english-overview) · [中文说明](#中文说明)
+**An experimental local AI song production skill & macOS studio pipeline** — combining **VoxCPM2** (timbre design), **SoulX-Singer** (MIDI score-controlled singing synthesis), **Gemini** (as the orchestrating AI Agent), and **100% native macOS GarageBand / Logic libraries** (`EXS` / `CAF` / `Alchemy` / Apple Loops + Apple AudioUnits).
 
----
-
-## 中文说明
-
-`voxcpm-soulx-song` 是一套面向 macOS（Apple Silicon MPS + 原生 CoreAudio / GarageBand 音源库）的端到端 AI 歌曲创作、编曲、演唱与母带制作技能包，既可作为 **Agent Skill**（`skills/voxcpm-soulx-song/SKILL.md`）接入 AI 编程/创作助手，也可作为独立命令行工具链使用。
-
-### 核心设计原则
-
-1. **双模型各司其职**：
-   - **VoxCPM2** 是纯说话 TTS / Voice Design 模型（没有 `singing` 参数），专门用于生成 8–10 秒干净零样本参考音色。
-   - **SoulX-Singer** 负责真正的 SVS（歌声合成），严格按 MIDI 乐谱、音素与节拍唱出旋律（`--control score --pitch_shift 0`，禁用 `--auto_shift` 与 CUDA 专用的 `--fp16`）。
-2. **真人级唱腔表现力塑形（`vocal_humanizer.py`）**：
-   - **长音响度拱形曲线**：起音柔入（`-2.8 dB`）→ 中段气声/胸声推强（`+1.6 dB`）→ 尾音自然渐弱（`-4.0 dB`），不破坏辅音咬字。
-   - **分段张力与胸腔共鸣曲线**：按段落（`v1/v2` → `pre` → `ch1/ch2/br/ch3` → `out`）平滑驱动 `145–320 Hz` 胸腔厚度、`1.1–3.6 kHz` 声带闭合核心与不对称暖泛音饱和。
-   - **定点轻假声 / 气声头声**：仅对抒情段落的精致高音窗口做 `pyworld` 频谱包络与气声非周期性重合成（`32 ms` Hann 交叉淡化，始终从原始干声切片避免重叠二次失真）。
-   - **乐句前自然吸气声** & **50 Hz 连续表现力 F0 曲线生成器**（用于 `--control melody` 场景）。
-   - **前置交互门禁**：默认询问人声编排（`solo` 纯独唱 / `same-harmony` 同声部轻和声 / `duet` 双声部合唱）与唱腔预设（`natural` / `intimate_breathy` / `chest_power` / `raw`）。
-3. **100% 原生库乐队伴奏与 Apple AU 母带**：
-   - **Swift 离线渲染器（`gb_render.swift`）**：通过 `AVAudioEngine` + `AVAudioUnitSampler` 离线渲染 `35/66` 个可用原生 `.exs`（电吉他 Strat、指弹/立式贝斯、弦乐群、长笛、单簧管、中音萨克斯与全套管弦铜管），支持 `CC64` 延音、`CC11` 表情、弯音与 Apple 原生 `AUReverb2` / `AUMultibandCompressor` / `AUPeakLimiter`。
-   - **原生 CAF / Alchemy 采样器（`gb_caf_sampler.py`）**：直接解析 `.exs` 分区并调用 `afconvert` 读取库乐队 `.caf` / `.wav` 录音室采样，解锁 **Steinway D-274 大钢琴**、**SoCal Live 真实套鼓**（含踩镲开合制音与轮循采样）、**Rhodes EPiano Mrk II** 与修复版 **Studio Acoustic Guitar**，实现 **0% FluidR3 GM 依赖**。
-4. **中文「倒字」检测门禁与全曲客观质检**：
-   - **GPU 合成前拦截倒字**：`check_mandarin_tones.py` 基于 `lw-tone-check` 进入音程模型检测阴平/阳平/上声/去声与旋律跳进冲突。
-   - **分段 SHA-256 缓存合成**：`synthesize_vocals_cached.py` 支持局部改词秒级重合与 F0 MAE 超阈值自动重摇。
-   - **客观质检（`qa_verify_song.py`）**：输出 LUFS、峰值、4× 过采样真峰值（`dBTP`）、立体声相位相关性、段落 `VocalLift`、7 频段车载光谱分布、音色/性别一致性漂移检测、`pyworld` F0 MAE 以及 Paraformer 中文 ASR 识别字错率（CER）。
+> **What this is (and is not):**
+> - **Experimental workflow**: Built as a hands-on engineering exploration of whether an AI Agent (Gemini) driving open-source local models (`VoxCPM2` + `SoulX-Singer`) and native macOS audio engines can take a song from a one-sentence theme all the way to Bar-1 aligned DAW stems and a car-ready stereo master.
+> - **Trades time for controllability**: Unlike one-click cloud generators, a full iterative pass takes **30–60 minutes** per song (spec drafting, tone-melody checks, smoke test, segment synthesis, humanization, band rendering, and listening audits).
+> - **Ships no copyrighted works or weights**: No third-party lyrics, melodies, audio files, or model checkpoints are bundled in this repository.
 
 ---
 
-## English Overview
+## Why this experiment exists
 
-### Pipeline Architecture
+Cloud generators such as Suno and Udio turn a sentence into a finished-sounding track in seconds, but they operate as black boxes: you cannot inspect a score bar by bar, fix a single mispronounced Chinese character without re-rolling the entire song, adjust individual instrument stems, or export dry vocals aligned to Bar 1 of a DAW.
+
+Meanwhile, specification-driven skill libraries like [`jtydhr88/music-composition-skills`](https://github.com/jtydhr88/music-composition-skills) and [`jtydhr88/lyric-writing-skills`](https://github.com/jtydhr88/lyric-writing-skills) solve the *arranger's and lyricist's decision problem* (`LYR-SPEC` & `ARR-SPEC`), leaving execution to external renderers.
+
+**This project connects that decision layer to a 100% local macOS execution engine**:
+1. **VoxCPM2** designs clean 8–10s speaking voice prompts (because VoxCPM is a TTS model with *no* `singing` mode).
+2. **SoulX-Singer** sings from explicit MIDI pitch + duration + phoneme scores (`--control score --pitch_shift 0`).
+3. **Gemini** acts as the session producer/engineer—drafting specs, translating them into Python score & arrangement scripts, running objective checks, and inspecting rendered audio clips.
+4. **Native macOS GarageBand & Apple AudioUnits** render all accompaniment stems and vocal reverb / multiband glue / peak limiting locally.
+
+---
+
+## Honest Strengths & Limitations
+
+Because this is an experimental attempt rather than a commercial black-box product, here is a candid assessment based on real end-to-end runs:
+
+### Strengths
+- **100% local, editable, bar- & syllable-accurate control**: Every word, phoneme, MIDI pitch, chord voicing, and instrument entry/exit lives in local JSON/Python files. SHA-256 segment caching (`synthesize_vocals_cached.py`) lets you tweak 1–2 lyric lines and re-synthesize only changed segments in seconds instead of re-rolling the whole track.
+- **Real DAW-ready deliverables**: Outputs 48 kHz stereo master `.wav`, 320 kbps `.mp3`, synced `.lrc` lyrics, 9 individual GarageBand instrument stems (`gb_render.swift` + `gb_caf_sampler.py`), and a Bar-1 aligned vocal + multi-track MIDI `garageband_pack/`.
+- **Measurable Mandarin singing QA**: Includes a pre-synthesis Mandarin `倒字` (tone-melody conflict) detector (`check_mandarin_tones.py`), `pyworld` F0 MAE auto-reroll (`0.13–0.16 st` achieved), Paraformer Chinese ASR intelligibility check (`1.86%–2.99%` CER), and spectral timbre/gender drift detection.
+- **Reusable Voice Bank & sample-domain vocal humanization**: `register_voice.py` archives frame-aligned voices for cross-song reuse, while `vocal_humanizer.py` adds long-note loudness arches, chorus chest-tension curves, windowed `pyworld` falsetto, and subtle pre-phrase breaths without smudging consonants.
+
+### Limitations & Known Weaknesses
+- **Audible AI tells remain in subtle passages**: Micro-phrasing, expressive vocal runs, breathy transitions, and nuanced emotional inflections still lag behind skilled human singers and top commercial end-to-end cloud models. Human listening (`mc-ai-tell-audit`) and selective segment re-rendering remain essential.
+- **Slow & Agent-heavy workflow**: A full song requires **~30–60 minutes** of multi-stage Gemini reasoning, code generation, GPU/MPS synthesis, and human listening feedback—much slower than one-shot prompt generators.
+- **SoulX-Singer acoustic fragility**: Overly dense consecutive 16th-note Mandarin phrases (`> 26` characters per 4-bar ballad segment) or switching to theatrical/breathy climax prompts (`min note_pitch < 40` or weak `80–200 Hz` energy) can trigger thin timbre or gender collapse on high notes (`MIDI 62–65`), requiring strict prompt and rhythm guardrails.
+- **Strict macOS + GarageBand lock-in**: `gb_render.swift` and `gb_caf_sampler.py` depend on macOS `AVFoundation`/`AudioToolbox` and locally installed GarageBand/Logic sound libraries. Linux and Windows hosts cannot run the native GarageBand renderer.
+- **Per-song script authoring**: Currently Gemini authors or adapts per-song score and arrangement Python scripts from `ARR-SPEC`; there is no standalone GUI or universal zero-code arranger yet.
+
+---
+
+## Open-Source Skills, Models & Attributions
+
+This repository stands on top of several open-source projects and explicitly credits their authors and licenses:
+
+### 1. Companion Open-Source Agent Skills (7 Skills Integrated via Bridge)
+
+> **Non-Redistribution Notice**: This repository **does NOT vendor, copy, or redistribute** the upstream skill files below. It ships only the integration bridge ([songwriting-and-audit-bridge.md](skills/voxcpm-soulx-song/references/songwriting-and-audit-bridge.md)) and an installer script ([scripts/install_companion_skills.sh](scripts/install_companion_skills.sh)) that fetches them directly from their upstream GitHub repositories under their respective `LICENSE` and `NOTICE` terms.
+
+| Skill | Upstream Repository | Author / License | Role in Pipeline |
+| :--- | :--- | :--- | :--- |
+| `lw-workflow` | [`jtydhr88/lyric-writing-skills`](https://github.com/jtydhr88/lyric-writing-skills) | Terry Jia (`jtydhr88`) · MIT | Lyric entry point & router (`LYR-SPEC`: speaker, addressee, verse vs chorus) |
+| `lw-mandarin` | [`jtydhr88/lyric-writing-skills`](https://github.com/jtydhr88/lyric-writing-skills) | Terry Jia (`jtydhr88`) · MIT | Mandarin 十三辙 rhyme families, cadence, pauses & open/closed vowels |
+| `lw-tone-check` | [`jtydhr88/lyric-writing-skills`](https://github.com/jtydhr88/lyric-writing-skills) | Terry Jia (`jtydhr88`) · MIT | Incoming-interval `倒字` theory (implemented in code by our [check_mandarin_tones.py](skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py)) |
+| `mc-workflow` | [`jtydhr88/music-composition-skills`](https://github.com/jtydhr88/music-composition-skills) | Terry Jia (`jtydhr88`) · MIT | Master composition/arrangement router (`ARR-SPEC`: key, BPM, roster, section roles) |
+| `mc-arrangement-arch` | [`jtydhr88/music-composition-skills`](https://github.com/jtydhr88/music-composition-skills) | Terry Jia (`jtydhr88`) · MIT | Macro energy curve, instrument entry/exit matrix, subtractive drops & endings |
+| `mc-render-compile` | [`jtydhr88/music-composition-skills`](https://github.com/jtydhr88/music-composition-skills) | Terry Jia (`jtydhr88`) · MIT | Spec-to-engine compiler contract translating `LYR-SPEC` + `ARR-SPEC` into Stage 2/3 code |
+| `mc-ai-tell-audit` | [`jtydhr88/music-composition-skills`](https://github.com/jtydhr88/music-composition-skills) | Terry Jia (`jtydhr88`) · MIT | 14-point post-generation human listening checklist & symptom-to-module remediation |
+
+### 2. Core Models, Architectural Inspiration & AI Agent
+
+| Component | Source / Attribution | Role |
+| :--- | :--- | :--- |
+| **VoxCPM2** | [`OpenBMB/VoxCPM`](https://github.com/OpenBMB/VoxCPM) | Voice Design / TTS speaker prompt generation (8–10s clean timbre reference) |
+| **SoulX-Singer** | [`Soul-AILab/SoulX-Singer`](https://github.com/Soul-AILab/SoulX-Singer) | Zero-shot MIDI-controlled Singing Voice Synthesis & frame-aligned preprocessing |
+| **Dual-Model Insight** | Community `voxcpm-audio-mcp` | Separating TTS timbre design (VoxCPM) from MIDI SVS singing (SoulX-Singer) |
+| **Gemini** | Google Gemini (AI Coding & Audio Agent) | Orchestrating the workflow, drafting `LYR-SPEC`/`ARR-SPEC`, writing song scripts, and auditing clips |
+
+---
+
+## Pipeline Architecture
 
 ```mermaid
 flowchart LR
@@ -47,20 +87,91 @@ flowchart LR
   S5 --> S6["Stage 6: Objective QA & Audio Audit<br/>(qa_verify_song.py + mc-ai-tell-audit)"]
 ```
 
-### Repository Structure
+---
+
+## Natural-Language Usage Examples (with Gemini / Agent)
+
+Once installed as an Agent Skill, trigger the workflow with natural prompts:
+
+```text
+# 1. Full original song from a theme (lyrics + arrangement + singing + GarageBand stems)
+"Use voxcpm-soulx-song to write and produce a slightly melancholic Mandarin pop song
+ about rain stopping at an old intersection, campus youth male solo vocal,
+ 100% GarageBand accompaniment."
+→ Pre-Flight Gate (solo + natural) → lw-workflow + lw-mandarin → mc-workflow + mc-arrangement-arch
+→ Stage 2 score + check_mandarin_tones.py → Stage 3 GarageBand band → Stage 4 SoulX + vocal_humanizer
+→ Stage 5 Apple AU mix/master → Stage 6 qa_verify_song.py + mc-ai-tell-audit
+
+# 2. Re-arrange or re-style existing lyrics
+"Re-arrange these lyrics into a 94 BPM F-Major Mandopop ballad with GarageBand Steinway
+ piano, SoCal live drums, Vintage Strat, and Bar-1 aligned vocal stems."
+
+# 3. Post-generation AI-tell audit & selective repair
+"These chorus lines sound robotic and rushed in the master MP3. Audit them with
+ mc-ai-tell-audit, adjust note durations/humanization, and re-render only the changed segments."
+```
+
+---
+
+## Install & Quick Start (macOS Apple Silicon)
+
+### 1. Clone & Configure Workspace Root
+```bash
+git clone https://github.com/eureka-build/voxcpm-soulx-song.git
+cd voxcpm-soulx-song
+
+export VOXCPM_SOULX_ROOT="/Volumes/SSD/VoxCPM-SoulX-Song"  # or any local/SSD path
+bash scripts/setup_env.sh
+```
+`setup_env.sh` scaffolds `cache/`, `models/`, `songs/`, `voice_bank/`, clones `OpenBMB/VoxCPM` and `Soul-AILab/SoulX-Singer`, builds `bin/gb_render`, and sets up isolated Python 3.11 / 3.10 venvs if `uv` is installed.
+
+### 2. Install Companion Skills (Recommended)
+Fetches the 7 MIT-licensed skills from `jtydhr88/lyric-writing-skills` and `jtydhr88/music-composition-skills` alongside `skills/voxcpm-soulx-song/`:
+```bash
+bash scripts/install_companion_skills.sh
+```
+
+### 3. Register as an Agent Skill
+Copy or symlink `skills/*` into your agent's skill directory (e.g., `~/.agents/skills/` or `~/.claude/skills/`).
+
+### 4. Verify Build & Probe Local GarageBand Instruments
+```bash
+make verify      # bash -n + py_compile + CLI help check
+make probe-exs   # builds gb_render & probes /Library/Application Support/{Logic,GarageBand}/*.exs
+```
+
+### 5. Standalone CLI Examples
+```bash
+# Check Mandarin lyrics vs melody for dao-zi conflicts before synthesis
+python3 skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py \
+  --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
+  --high-only
+
+# Re-sculpt expression on an existing 24 kHz dry vocal (~2s)
+python3 skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
+  --in-wav "$SONG_DIR/outputs/03_lead_vocal_dry.wav" \
+  --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
+  --out-wav "$SONG_DIR/outputs/03_lead_vocal_humanized.wav" \
+  --profile natural --falsetto-mode auto
+```
+
+---
+
+## Repository Structure
 
 ```text
 voxcpm-soulx-song/
-├── LICENSE                                  # MIT License
+├── LICENSE                                  # MIT License (original code & docs in this repo)
 ├── Makefile                                 # build / verify / probe-exs / clean targets
-├── README.md
+├── README.md                                # English documentation
+├── README_ZH.md                             # 中文说明文档
 ├── scripts/
 │   ├── build_gb_render.sh                   # Compile Swift EXS & Apple AU offline renderer
 │   ├── setup_env.sh                         # Bootstrap workspace, repos, and Python 3.11/3.10 venvs
-│   └── install_companion_skills.sh          # Install upstream lw-* & mc-* songwriting skills
+│   └── install_companion_skills.sh          # Fetch upstream lw-* & mc-* skills (jtydhr88, MIT)
 └── skills/
     └── voxcpm-soulx-song/
-        ├── SKILL.md                         # Master Agent Skill runbook (Stages 0-6)
+        ├── SKILL.md                         # Master Agent Skill runbook (Stages 0–6)
         ├── presets/
         │   ├── campus_folk_88.json
         │   ├── country_108.json
@@ -88,53 +199,11 @@ voxcpm-soulx-song/
 
 ---
 
-## Quick Start (macOS Apple Silicon)
-
-### 1. Use as an Agent Skill
-Copy or symlink `skills/voxcpm-soulx-song` into your agent's skills directory (or set `VOXCPM_SOULX_ROOT` to your dedicated SSD workspace, e.g. `/Volumes/SSD/VoxCPM-SoulX-Song`).
-
-### 2. Bootstrap Workspace & Build Native GarageBand Renderer
-```bash
-export VOXCPM_SOULX_ROOT="/Volumes/SSD/VoxCPM-SoulX-Song"  # or any SSD path
-bash scripts/setup_env.sh
-```
-Or compile just the Swift GarageBand/AU renderer:
-```bash
-make build
-```
-
-### 3. (Optional) Install Companion Songwriting & Audit Skills
-This workflow integrates with 7 companion open-source skills (`lw-workflow`, `lw-mandarin`, `lw-tone-check`, `mc-workflow`, `mc-arrangement-arch`, `mc-render-compile`, `mc-ai-tell-audit`):
-```bash
-bash scripts/install_companion_skills.sh
-```
-
-### 4. Verify Scripts & Probe Local GarageBand EXS Instruments
-```bash
-make verify
-make probe-exs   # probes installed /Library/Application Support/{Logic,GarageBand}/*.exs
-```
-
-### 5. Run Standalone Humanizer or Tone Check
-```bash
-# Check Mandarin lyrics vs melody for dao-zi conflicts before GPU synthesis
-python3 skills/voxcpm-soulx-song/scripts/check_mandarin_tones.py \
-  --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
-  --high-only
-
-# Re-sculpt expression on an existing 24 kHz dry vocal (~2s)
-python3 skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
-  --in-wav "$SONG_DIR/outputs/03_lead_vocal_dry.wav" \
-  --target-meta "$SONG_DIR/outputs/02_lead_target_metadata.json" \
-  --out-wav "$SONG_DIR/outputs/03_lead_vocal_humanized.wav" \
-  --profile natural --falsetto-mode auto
-```
-
----
-
 ## Verified Objective QA Benchmarks
 
-| Reference Song | Mode / Band | Master LUFS / Peak | Stereo Phase (Full / Low) | Lead F0 MAE | Paraformer CER | Timbre Drift Warnings |
+Measurements recorded on local test runs (audio outputs are not committed to this repository):
+
+| Test Run | Mode / Band | Master LUFS / Peak | Stereo Phase (Full / Low) | Lead F0 MAE | Paraformer CER | Timbre Drift Warnings |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **《小城与你们》(Mandopop, 94 BPM)** | Duet (EXS + FluidR3) | `-12.21 LUFS` / `-1.00 dBFS` (`-0.84 dBTP`) | `+0.773` / `+0.908` | `0.13 st` (`377` notes) | `1.86%` (`7/377`) | — |
 | **《风吹过操场》(Campus Folk, 88 BPM)** | Solo (`natural` expression) | — | — | `0.16 st` | `2.99%` (`14/468`) | `0` |
@@ -142,9 +211,7 @@ python3 skills/voxcpm-soulx-song/scripts/vocal_humanizer.py \
 
 ---
 
-## Upstream Acknowledgments & Licenses
+## License
 
-- **Code & Original Skill Scripts in this Repo**: [MIT License](./LICENSE)
-- **[OpenBMB/VoxCPM](https://github.com/OpenBMB/VoxCPM)**: Voice Design / TTS reference timbre generation
-- **[Soul-AILab/SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer)**: Zero-shot MIDI-controlled Singing Voice Synthesis & preprocessing
-- **[jtydhr88/lyric-writing-skills](https://github.com/jtydhr88/lyric-writing-skills)** (MIT) & **[jtydhr88/music-composition-skills](https://github.com/jtydhr88/music-composition-skills)** (MIT): Companion songwriting, arrangement architecture, and AI-tell audit skills (`lw-*`, `mc-*`)
+All original scripts, Swift source, presets, and documentation in this repository are released under the [MIT License](./LICENSE).
+Model weights (`VoxCPM2`, `SoulX-Singer`), macOS GarageBand sample libraries, and upstream companion skills retain their respective licenses and copyrights.

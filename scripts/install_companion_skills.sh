@@ -24,24 +24,37 @@ sync_repo() {
 sync_repo "https://github.com/jtydhr88/lyric-writing-skills.git" "$REPOS_DIR/lyric-writing-skills"
 sync_repo "https://github.com/jtydhr88/music-composition-skills.git" "$REPOS_DIR/music-composition-skills"
 
-for s in lw-workflow lw-mandarin lw-tone-check; do
-  if [ -d "$REPOS_DIR/lyric-writing-skills/skills/$s" ]; then
-    rsync -a --exclude='.DS_Store' "$REPOS_DIR/lyric-writing-skills/skills/$s/" "$SKILLS_DEST/$s/"
-    echo "[companions] Installed $s -> $SKILLS_DEST/$s"
-  elif [ -d "$REPOS_DIR/lyric-writing-skills/$s" ]; then
-    rsync -a --exclude='.DS_Store' "$REPOS_DIR/lyric-writing-skills/$s/" "$SKILLS_DEST/$s/"
-    echo "[companions] Installed $s -> $SKILLS_DEST/$s"
+install_skill_from_repo() {
+  local repo_dir="$1"
+  local plugin_subpath="$2"
+  local skill_name="$3"
+  local candidate=""
+
+  for p in \
+    "$repo_dir/$plugin_subpath/skills/$skill_name" \
+    "$repo_dir/skills/$skill_name" \
+    "$repo_dir/$skill_name"; do
+    if [ -d "$p" ]; then
+      candidate="$p"
+      break
+    fi
+  done
+
+  if [ -z "$candidate" ]; then
+    echo "[companions] Warning: '$skill_name' not found in $repo_dir" >&2
+    return 1
   fi
+
+  rsync -a --exclude='.DS_Store' "$candidate/" "$SKILLS_DEST/$skill_name/"
+  echo "[companions] Installed $skill_name -> $SKILLS_DEST/$skill_name"
+}
+
+for s in lw-workflow lw-mandarin lw-tone-check; do
+  install_skill_from_repo "$REPOS_DIR/lyric-writing-skills" "plugins/lyric-writing" "$s"
 done
 
 for s in mc-workflow mc-arrangement-arch mc-render-compile mc-ai-tell-audit; do
-  if [ -d "$REPOS_DIR/music-composition-skills/skills/$s" ]; then
-    rsync -a --exclude='.DS_Store' "$REPOS_DIR/music-composition-skills/skills/$s/" "$SKILLS_DEST/$s/"
-    echo "[companions] Installed $s -> $SKILLS_DEST/$s"
-  elif [ -d "$REPOS_DIR/music-composition-skills/$s" ]; then
-    rsync -a --exclude='.DS_Store' "$REPOS_DIR/music-composition-skills/$s/" "$SKILLS_DEST/$s/"
-    echo "[companions] Installed $s -> $SKILLS_DEST/$s"
-  fi
+  install_skill_from_repo "$REPOS_DIR/music-composition-skills" "plugins/music-composition" "$s"
 done
 
 echo "[companions] Companion skills installation complete."
