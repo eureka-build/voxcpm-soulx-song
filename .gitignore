@@ -17,13 +17,14 @@ bin/uv
 bin/uvx
 
 # Workspace runtime data, models, venvs, caches & outputs
-cache/
-models/
-venvs/
-repos/
-songs/
-voice_bank/
-outputs/
+/cache/
+/models/
+/venvs/
+/repos/
+/songs/
+/voice_bank/
+/outputs/
+songs/*/outputs/
 
 # Large audio / model / soundfont assets
 *.wav

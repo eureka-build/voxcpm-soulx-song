@@ -1,0 +1,57 @@
+{
+  "key": "F Major",
+  "bpm": 90,
+  "beat_ms": 666.6666666666666,
+  "intro_sec": 10.666666666666666,
+  "vocal_dur_sec": 10.666666666666666,
+  "bars": [
+    {
+      "section": "Intro",
+      "style": "pop_intro",
+      "chord": "Fmaj7",
+      "beats": 4.0
+    },
+    {
+      "section": "Intro",
+      "style": "pop_intro",
+      "chord": "C/E",
+      "beats": 4.0
+    },
+    {
+      "section": "Intro",
+      "style": "pop_intro",
+      "chord": "Dm7",
+      "beats": 4.0
+    },
+    {
+      "section": "Intro",
+      "style": "pop_intro",
+      "chord": "Bbmaj7",
+      "beats": 4.0
+    },
+    {
+      "section": "Verse 1",
+      "style": "pop_verse1",
+      "chord": "Fmaj7",
+      "beats": 4.0
+    },
+    {
+      "section": "Verse 1",
+      "style": "pop_verse1",
+      "chord": "C/E",
+      "beats": 4.0
+    },
+    {
+      "section": "Verse 1",
+      "style": "pop_verse1",
+      "chord": "Dm7",
+      "beats": 4.0
+    },
+    {
+      "section": "Verse 1",
+      "style": "pop_verse1",
+      "chord": "Bbmaj7",
+      "beats": 4.0
+    }
+  ]
+}
